@@ -33,6 +33,13 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Regenerate Japanese user guide PDF for this version
+        run: |
+          python -m pip install reportlab==4.4.9
+          python scripts/build_user_guide.py
       - name: Build complete offline app template
         run: npm run build:pages
       - name: Upload artifact
