@@ -179,7 +179,15 @@ test('workspace rejects a missing scientific reference even with recomputed vali
 });
 
 test('workspace bounds input before allocating its buffer and rejects unsafe workspace IDs', async () => {
-  await assert.rejects(api().decode({ size: api().LIMITS.archive + 1, arrayBuffer() { throw new Error('must not read'); } }), /512 MiB/);
+  assert.equal(api().LIMITS.archive, 1024 * 1024 * 1024, 'the combined archive supports 1 GiB');
+  assert.equal(api().LIMITS.entry, 256 * 1024 * 1024, 'per-entry guard remains unchanged');
+  let readInsideRaisedLimit = false;
+  await assert.rejects(api().decode({
+    size: 512 * 1024 * 1024 + 1,
+    arrayBuffer() { readInsideRaisedLimit = true; throw new Error('read within 1 GiB'); },
+  }), /read within 1 GiB/);
+  assert.equal(readInsideRaisedLimit, true, 'more than 512 MiB must no longer be rejected up front');
+  await assert.rejects(api().decode({ size: api().LIMITS.archive + 1, arrayBuffer() { throw new Error('must not read'); } }), /1 GiB/);
   for (const id of ['../data', '-starts-with-symbol', 'with spaces', 'x'.repeat(81)]) {
     await assert.rejects(api().encode(fixture(), { workspaceId: id }), /ID が不正/);
   }
