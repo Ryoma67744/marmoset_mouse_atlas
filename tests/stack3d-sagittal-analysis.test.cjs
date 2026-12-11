@@ -211,7 +211,9 @@ test('sagittal 3D, previews and ROI graphs share the Marmoset correction while r
     }
     const correctedRange = await page.evaluate(() => Atlas3D.rendered[0].ranges.DA);
     assert.equal(correctedRange.mode, 'normalized'); assert.equal(correctedRange.nFinite, 3 * 95);
-    assert.ok(Math.abs(correctedRange.max - 272 * 12 / 13) < 1e-9);
+    assert.ok(Math.abs(correctedRange.max - 112 * 12 / 11) < 1e-9);
+    assert.ok(Math.abs(correctedRange.actualMax - 272 * 12 / 13) < 1e-9);
+    assert.equal(correctedRange.nClipped, 2);
     assert.equal(correctedRange.min, 0);
     assert.equal(await page.evaluate(() => Atlas3D.sections.every(section =>
       section.project.normalization == null && section.evaluation.profile == null)), true,
@@ -231,7 +233,9 @@ test('sagittal 3D, previews and ROI graphs share the Marmoset correction while r
     const rawScene = await scenePixels(page), rawPreview = await previewImage(page);
     assert.notDeepEqual(rawScene.sections, correctedScene.sections, '3D must render the requested numerical mode');
     assert.notEqual(rawPreview, correctedPreview, 'the MSI preview follows the 3D value mode');
-    assert.equal(await page.evaluate(() => Atlas3D.rendered[0].ranges.DA.max), 272);
+    const rawRange = await page.evaluate(() => Atlas3D.rendered[0].ranges.DA);
+    assert.equal(rawRange.max, 112); assert.equal(rawRange.actualMax, 272);
+    assert.equal(rawRange.nClipped, 2);
     assert.deepEqual(await result(page), selectedGraph, 'raw 3D must not change a corrected graph');
     await page.locator('#analysis-value-mode').selectOption('raw'); await readyGraph(page, { valueMode: 'raw' });
     assert.deepEqual(await scenePixels(page), rawScene, 'raw values remain selectable for both surfaces');
