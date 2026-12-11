@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const SELECTION_KEY = 'atlas-stack3d-selection', VIEW_KEY = 'atlas-stack3d-view-v1';
   const DEFAULT_SPACING = 0.595, SPACING_DEFAULTS_VERSION = 1;
-  const SOURCE_FIELDS = ['displayName', 'atlas', 'grid', 'molecules', 'images', 'rotation', 'world_coords', 'roi', 'stack3d', 'folderId',
+  const SOURCE_FIELDS = ['displayName', 'atlas', 'plane', 'grid', 'molecules', 'images', 'rotation', 'world_coords', 'roi', 'stack3d', 'folderId',
     'normalization', 'normalizationBinding', 'layerDisplay', 'valueDisplay'];
   const sourceFingerprint = project => JSON.stringify(SOURCE_FIELDS.map(key => project?.[key] ?? null));
   const STALE_PLACEMENT_MESSAGE = '元のデータが更新されています。「再読込」で最新の内容を確認してから配置を保存してください。';
@@ -25,6 +25,11 @@
   const viewKey = () => activeSeries === 'legacy_marmoset' ? VIEW_KEY : seriesKey(VIEW_KEY);
   const activeSeriesInfo = () => availableSeries.find(item => item.id === activeSeries) || { id: activeSeries, name: 'Marmoset', species: 'marmoset', coordinateMode: 'physical' };
   const pixelSeries = () => activeSeriesInfo().coordinateMode === 'pixel';
+  const sagittalSeries = () => activeSeriesInfo().plane === 'sagittal';
+  const brainContextAvailable = () => !pixelSeries() && !sagittalSeries() && activeSeriesInfo().species === 'marmoset';
+  const seriesLabel = info => info.id === 'legacy_marmoset' ? 'Marmoset / Coronal'
+    : info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal'
+    : `${info.species === 'mouse' ? 'Mouse' : 'Marmoset'} · ${info.name}`;
   const MOUSE_STANDARD = 'Serotonin-d4-DPP', MOUSE_RATIO_DISPLAY_VERSION = 1;
   const DEFAULT_PROTECTION_DISTANCE = 8;
   const protectionDistance = value => {
@@ -264,7 +269,7 @@
     for (const info of availableSeries) {
       const option = document.createElement('option');
       option.value = info.id;
-      option.textContent = `${info.species === 'mouse' ? 'Mouse' : 'Marmoset'} · ${info.name}`;
+      option.textContent = seriesLabel(info);
       select.append(option);
     }
     select.value = activeSeries;
@@ -283,11 +288,13 @@
     }
   }
   function configureSeriesView() {
-    const pixel = pixelSeries(), info = activeSeriesInfo();
+    const pixel = pixelSeries(), sagittal = sagittalSeries(), info = activeSeriesInfo();
+    const sagittalOrder = info.id === 'legacy_marmoset_sagittal' ? 'Sag名の数値順' : '登録された切片番号順';
     $('master-link').href = '../index.html?series=' + encodeURIComponent(activeSeries);
-    $('dataset-title').textContent = `${info.species === 'mouse' ? 'Mouse' : 'Marmoset'} · ${info.name}`;
+    $('dataset-title').textContent = seriesLabel(info);
     $('series-note').textContent = pixel
       ? '確定した切片番号順。輪郭による剛体位置合わせ済み。画素サイズ・切片間隔の実寸は不明です。'
+      : sagittal ? `${sagittalOrder}に表示します。解剖学的な並び方向と実際の切片間隔は未確定です。`
       : '選択した系列内の切片を表示します。';
     $('spacing').min = pixel ? '0.5' : '0.08'; $('spacing').max = pixel ? '8' : '2'; $('spacing').step = pixel ? '0.1' : '0.005';
     $('spacing').value = defaultSpacing();
@@ -298,13 +305,20 @@
     $('roi-visible').checked = true; $('roi-labels').checked = true; $('brain-visible').checked = false;
     $('brain-opacity').value = '0.12'; previewKind = 'MSI'; restoredCamera = null;
     $('section-outline-visible').checked = true; $('section-outline-color').value = '#ff3b30'; $('section-outline-opacity').value = '0.8';
-    $('section-search').value = ''; $('section-search').placeholder = pixel ? '切片番号・C025…' : 'Cor_…';
-    $('direction-label').textContent = pixel ? `切片番号 1 → ${sections.length}（解剖学的方向は未指定）` : '小脳側 → 嗅球側（初期視点）';
-    $('scrubber-hint').textContent = pixel ? '表示：1番 ～ 選択した切片番号' : '表示：小脳側 ～ 選択断面';
-    $('section-slider').title = pixel ? '選択番号より後の切片を隠します' : '選択した断面より後（嗅球側）の切片を隠します';
-    $('spacing-help').textContent = pixel ? '画像pixelを基準にした等間隔の表示です。実際の切片間隔ではありません。' : '前後方向は切片順です。間隔は表示上の距離です。';
-    $('coordinate-note').textContent = pixel ? 'XY：画像pixel · Z：確定番号順。実寸は不明。' : 'XY：保存された画素サイズ · 前後：欠番を詰めた切片順';
-    $('brain-help').textContent = pixel ? 'この模式図はマーモセット用のため、マウス系列では利用できません。' : 'マーモセット脳の模式図です。実際の脳への位置合わせは行っていません。';
+    $('section-search').value = ''; $('section-search').placeholder = pixel ? '切片番号・C025…' : sagittal ? 'Sag_…' : 'Cor_…';
+    $('direction-label').textContent = pixel ? `切片番号 1 → ${sections.length}（解剖学的方向は未指定）`
+      : sagittal ? `${sagittalOrder}（解剖学的方向は未指定）` : '小脳側 → 嗅球側（初期視点）';
+    $('scrubber-hint').textContent = pixel ? '表示：1番 ～ 選択した切片番号'
+      : sagittal ? '表示：一覧の先頭 ～ 選択断面' : '表示：小脳側 ～ 選択断面';
+    $('section-slider').title = pixel ? '選択番号より後の切片を隠します'
+      : sagittal ? '一覧で選択した断面より後の切片を隠します' : '選択した断面より後（嗅球側）の切片を隠します';
+    $('spacing-help').textContent = pixel ? '画像pixelを基準にした等間隔の表示です。実際の切片間隔ではありません。'
+      : sagittal ? '切片順を表示上の間隔で並べます。実際の切片間距離や左右方向を表しません。' : '前後方向は切片順です。間隔は表示上の距離です。';
+    $('coordinate-note').textContent = pixel ? 'XY：画像pixel · Z：確定番号順。実寸は不明。'
+      : sagittal ? `XY：保存された画素サイズ · 積層：${sagittalOrder}（${info.id === 'legacy_marmoset_sagittal' ? '欠番を詰めた仮配置' : '登録番号の間隔を保持'}）`
+      : 'XY：保存された画素サイズ · 前後：欠番を詰めた切片順';
+    $('brain-help').textContent = pixel ? 'この模式図はマーモセット用のため、マウス系列では利用できません。'
+      : sagittal ? 'この模式図はコロナルの並び方向を前提にしているため、サジタル系列では利用できません。' : 'マーモセット脳の模式図です。実際の脳への位置合わせは行っていません。';
     buildChannels(); syncSeriesRestrictions(); syncRatioControls();
   }
   function syncRatioControls() {
@@ -346,9 +360,9 @@
     // Signal distributions use measured pixels and do not require physical pitch.
     $('analysis-panel').hidden = false;
     $('batch-alignment-details').hidden = pixel; $('placement-details').hidden = pixel; $('pixel-placement-note').hidden = !pixel;
-    $('brain-visible').disabled = busy || !sections.length || pixel;
-    if (pixel) $('brain-visible').checked = false;
-    $('brain-opacity').disabled = busy || !sections.length || pixel || !$('brain-visible').checked;
+    $('brain-visible').disabled = busy || !sections.length || !brainContextAvailable();
+    if (!brainContextAvailable()) $('brain-visible').checked = false;
+    $('brain-opacity').disabled = busy || !sections.length || !brainContextAvailable() || !$('brain-visible').checked;
     syncSectionOutlineControls();
     syncRatioControls();
   }
@@ -359,7 +373,8 @@
     if (cloudReady) {
       try {
         for (const row of await Cloud.listProjects()) rows.set(row.id, { ...(rows.get(row.id) || {}), id: row.id, displayName: row.display_name,
-          ...(row.meta?.atlas ? { atlas: row.meta.atlas } : {}) });
+          ...(row.meta?.atlas ? { atlas: row.meta.atlas } : {}),
+          ...(row.meta && Object.hasOwn(row.meta, 'plane') ? { plane: row.meta.plane } : {}) });
       } catch (error) { notices.push('クラウド一覧を取得できません。取得済みデータを使用します。' + error.message); }
     } else if (global.Cloud?.configured?.()) notices.push('クラウド未接続です。取得済みデータを使用します。最新データはMasterでログインして確認してください。');
     updateSeriesInventory([...rows.values()]);
@@ -369,10 +384,10 @@
     const requested = matchingStored.length ? new Set(matchingStored) : null;
     const queryId = new URLSearchParams(location.search).get('project');
     if (requested && queryId) requested.add(queryId);
-    const candidates = Stack3D.sortCoronal(seriesRows.filter(project => !requested || requested.has(project.id)));
+    const candidates = Stack3D.sortSections(seriesRows.filter(project => !requested || requested.has(project.id)));
     const canonicalNames = new Set(), duplicates = new Set();
     for (const project of candidates) {
-      const name = project.atlas?.sectionNumber ?? Stack3D.naturalCor(project)?.canonical;
+      const name = Stack3D.naturalSection(project)?.canonical;
       if (name == null) continue;
       if (canonicalNames.has(name)) duplicates.add(name); canonicalNames.add(name);
     }
@@ -473,12 +488,12 @@
     $('threshold-value').textContent = Math.round(finite($('threshold').value, 0) * 100) + '%';
     $('spacing-value').textContent = pixelSeries() ? `${finite($('spacing').value, 2).toFixed(1)} px` : (finite($('spacing').value, DEFAULT_SPACING) / 0.35).toFixed(1) + '×';
     $('brain-opacity-value').textContent = Math.round(finite($('brain-opacity').value, 0.12) * 100) + '%';
-    $('brain-opacity').disabled = busy || !sections.length || pixelSeries() || !$('brain-visible').checked;
-    $('brain-context-note').hidden = !$('brain-visible').checked || !sections.length || !renderer;
+    $('brain-opacity').disabled = busy || !sections.length || !brainContextAvailable() || !$('brain-visible').checked;
+    $('brain-context-note').hidden = !brainContextAvailable() || !$('brain-visible').checked || !sections.length || !renderer;
     syncSectionOutlineControls();
     for (const button of document.querySelectorAll('[data-preview]')) button.setAttribute('aria-pressed', String(button.dataset.preview === previewKind));
   }
-  function brainOptions() { return { visible: !pixelSeries() && $('brain-visible').checked, opacity: finite($('brain-opacity').value, 0.12) }; }
+  function brainOptions() { return { visible: brainContextAvailable() && $('brain-visible').checked, opacity: finite($('brain-opacity').value, 0.12) }; }
   function sectionOutlineOptions() {
     return { visible: $('section-outline-visible').checked, color: $('section-outline-color').value,
       opacity: finite($('section-outline-opacity').value, 0.8) };

@@ -239,7 +239,9 @@
     }
     function syncBrainContext() {
       if (!entries.length) { releaseBrainContext(); return; }
-      if (entries.some(entry => entry.descriptor.coordinateMode === 'pixel' || global.Stack3D.seriesOf(entry.descriptor).species !== 'marmoset')) {
+      if (entries.some(entry => entry.descriptor.coordinateMode === 'pixel' ||
+          global.Stack3D.seriesOf(entry.descriptor).species !== 'marmoset' ||
+          global.Stack3D.seriesOf(entry.descriptor).plane === 'sagittal')) {
         brainVisible = false; releaseBrainContext(); return;
       }
       if (!brainContext && brainVisible) {

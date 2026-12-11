@@ -235,7 +235,7 @@
         </footer>
     </div>
 
-    <script src="lib/version.js?v=2.44.0"></script>
+    <script src="lib/version.js?v=2.51.0"></script>
     <script src="lib/offline-config.js"></script>
     <script src="lib/storage.js"></script>
     <script src="lib/offline-workspace.js"></script>
@@ -256,12 +256,12 @@
     <script src="lib/cloud-config.js"></script>
     <script src="lib/cloud.js"></script>
     <script src="lib/project-sync.js"></script>
-    <script src="lib/section-navigation.js"></script>
+    <script src="lib/section-navigation.js?v=2.51.0"></script>
     <script src="lib/section-display.js"></script>
     <script src="lib/section-edge-mask.js"></script>
     <script src="lib/stack3d-high-value-mask.js?v=2.44.0"></script>
-    <script src="lib/stack3d.js?v=2.44.0"></script>
-    <script src="lib/section-gallery-data.js?v=2.37.1"></script>
+    <script src="lib/stack3d.js?v=2.51.0"></script>
+    <script src="lib/section-gallery-data.js?v=2.51.0"></script>
     <script src="lib/section-gallery.js?v=2.37.1"></script>
     <script>
     (function () {
@@ -1020,16 +1020,16 @@
             history.replaceState(null, '', url);
         }
         function atlasSeriesId(project) {
-            return project.atlas?.seriesId || 'legacy_marmoset';
+            return SectionNavigation.seriesOf(project).id;
         }
         function renderSeriesFilter() {
             const select = document.getElementById('atlas-series-filter');
             const series = new Map();
             for (const project of cache.projects) {
-                const a = project.atlas;
-                series.set(atlasSeriesId(project), a
+                const a = project.atlas, info = SectionNavigation.seriesOf(project);
+                series.set(info.id, info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal' : a
                     ? (a.species === 'mouse' ? 'Mouse' : a.species || 'Atlas') + ' / ' + (a.seriesName || a.seriesId)
-                    : 'Marmoset');
+                    : 'Marmoset / Coronal');
             }
             if (currentSeriesId && !series.has(currentSeriesId)) currentSeriesId = '';
             select.replaceChildren(new Option('All series', ''));

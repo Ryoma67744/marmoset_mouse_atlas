@@ -11,7 +11,7 @@
 <body>
   <header class="topbar">
     <a id="master-link" class="brand" href="../index.html"><span class="brand-mark">M</span><span>Marmoset / Mouse Atlas<small>3D EXPLORER</small></span></a>
-    <div class="dataset-heading"><strong id="dataset-title">Coronal sections</strong><span id="dataset-count">読み込み中</span></div>
+    <div class="dataset-heading"><strong id="dataset-title">Serial sections</strong><span id="dataset-count">読み込み中</span></div>
     <div class="header-actions"><button id="sync-warning" class="sync-warning" hidden aria-label="未同期の編集があります" aria-expanded="false" aria-controls="sync-details">⚠</button><button id="reload" title="登録データを読み直す">再読込</button><button id="save-image">画像を保存</button><span class="app-version"></span></div>
   </header>
   <div id="sync-details" class="sync-details" hidden></div>
@@ -19,7 +19,7 @@
     <aside id="controls-panel" class="controls" aria-label="3D表示設定">
       <div class="sidebar-heading"><div class="panel-heading"><span class="eyebrow">DISPLAY</span><h1>分子分布</h1></div><button id="controls-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="controls-body" aria-label="分子分布を最小化"><span class="sidebar-toggle-icon" aria-hidden="true">‹</span><span class="sidebar-toggle-text">最小化</span></button><span class="sidebar-rail-label" aria-hidden="true">分子分布</span></div>
       <div id="controls-body" class="sidebar-body">
-      <div class="control-block series-control"><label for="series-select">表示する系列</label><select id="series-select" aria-describedby="series-note"><option value="legacy_marmoset">Marmoset</option></select><p id="series-note" class="hint"></p></div>
+      <div class="control-block series-control"><label for="series-select">表示する系列</label><select id="series-select" aria-describedby="series-note"><option value="legacy_marmoset">Marmoset / Coronal</option></select><p id="series-note" class="hint"></p></div>
       <fieldset id="channel-group" class="channel-group"><legend>表示する分子</legend>
         <label class="channel da"><input type="checkbox" name="channel" value="DA" checked><span class="swatch"></span><strong>DA</strong><small>Dopamine</small></label>
         <label class="channel ne"><input type="checkbox" name="channel" value="NE" checked><span class="swatch"></span><strong>NE</strong><small>Norepinephrine</small></label>
@@ -135,7 +135,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="../lib/excelio.js?v=2.42.0"></script>
-  <script src="../lib/version.js?v=2.44.0"></script>
+  <script src="../lib/version.js?v=2.51.0"></script>
   <script src="../lib/offline-config.js"></script>
   <script src="../lib/storage.js"></script>
   <script src="../lib/otsu.js"></script>
@@ -153,11 +153,11 @@
   <script src="../lib/section-display.js"></script>
   <script src="../lib/section-edge-mask.js?v=2.44.0"></script>
   <script src="../lib/stack3d-high-value-mask.js?v=2.44.0"></script>
-  <script src="../lib/stack3d.js?v=2.44.0"></script>
+  <script src="../lib/stack3d.js?v=2.51.0"></script>
   <script src="../lib/section-outline.js"></script>
-  <script src="../lib/section-navigation.js"></script>
+  <script src="../lib/section-navigation.js?v=2.51.0"></script>
   <script src="../lib/msi-st-pairs.js"></script>
-  <script src="../lib/section-gallery-data.js?v=2.37.1"></script>
+  <script src="../lib/section-gallery-data.js?v=2.51.0"></script>
   <script src="../lib/section-gallery.js?v=2.37.1"></script>
   <script src="../lib/roi-distribution.js"></script>
   <script src="../lib/intensity-axis.js"></script>
@@ -170,13 +170,13 @@
   <script src="brain-context.js"></script>
   <script src="roi.js"></script>
   <script src="section-outline.js"></script>
-  <script src="renderer.js?v=2.35.0"></script>
+  <script src="renderer.js?v=2.51.0"></script>
   <script src="panel-resize.js"></script>
   <script src="panel-collapse.js"></script>
   <script src="batch-alignment.js"></script>
   <script src="analysis-worker-client.js"></script>
   <script src="analysis-resize.js"></script>
   <script src="analysis.js?v=2.42.0"></script>
-  <script src="app.js?v=2.44.0-msi-st-1"></script>
+  <script src="app.js?v=2.51.0"></script>
 </body>
 </html>
