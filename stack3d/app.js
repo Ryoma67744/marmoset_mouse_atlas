@@ -26,6 +26,7 @@
   const activeSeriesInfo = () => availableSeries.find(item => item.id === activeSeries) || { id: activeSeries, name: 'Marmoset', species: 'marmoset', coordinateMode: 'physical' };
   const pixelSeries = () => activeSeriesInfo().coordinateMode === 'pixel';
   const sagittalSeries = () => activeSeriesInfo().plane === 'sagittal';
+  const rawSagittalDisplay = () => activeSeriesInfo().species === 'marmoset' && sagittalSeries();
   const brainContextAvailable = () => !pixelSeries() && !sagittalSeries() && activeSeriesInfo().species === 'marmoset';
   const seriesLabel = info => info.id === 'legacy_marmoset' ? 'Marmoset / Coronal'
     : info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal'
@@ -40,10 +41,11 @@
     sections.every(section => section.project?.normalization?.mode === 'pixel_ratio');
   const fixedMouseDisplay = () => activeSeries === 'mouse_tissue_1set' && pixelSeries() && mouseRatioSeries();
   const mouseRatioMode = () => mouseRatioSeries() && $('value-mode').value === 'normalized';
-  const valueModeLabel = () => $('value-mode').value === 'raw' ? '原値' : mouseRatioSeries() ? '5-HT-d4補正・相対比' : '補正値';
+  const valueModeLabel = () => rawSagittalDisplay() || $('value-mode').value === 'raw' ? '原値' : mouseRatioSeries() ? '5-HT-d4補正・相対比' : '補正値';
   const defaultSpacing = () => pixelSeries() ? finite(sections[0]?.project?.atlas?.displaySpacing, 2) : DEFAULT_SPACING;
   const viewState = () => session.get(viewKey());
   let sections = [], rendered = [], renderer = null, selected = 0, previewKind = 'MSI';
+  let normalizationContext = { folders: [], projects: [] };
   let highValueModel = null;
   let roiSelection = Stack3D.normalizeRoiSelection({});
   let roiInventory = [];
@@ -103,6 +105,23 @@
     }
     section.project = project; section.sourceRevision = project.updatedAt; return true;
   }
+  function changedNormalizationMembership(projects, folders) {
+    const changed = new Set();
+    if (!rawSagittalDisplay()) return changed;
+    const groups = new Map();
+    for (const section of sections) {
+      const group = NormalizationScope.groupForFolder(section.project.folderId, normalizationContext.folders);
+      if (!group) continue;
+      if (!groups.has(group.folderId)) groups.set(group.folderId, []);
+      groups.get(group.folderId).push(section.id);
+    }
+    for (const [folderId, memberIds] of groups) {
+      const before = NormalizationScope.snapshot(normalizationContext.projects, normalizationContext.folders, folderId);
+      const after = NormalizationScope.snapshot(projects, folders, folderId);
+      if (JSON.stringify(before) !== JSON.stringify(after)) memberIds.forEach(id => changed.add(id));
+    }
+    return changed;
+  }
   async function flushSourceChanges({ preserveNotice = false } = {}) {
     if (saving || busy || batchAlignmentUI?.saving) return;
     if (sourceChangeWorker) return sourceChangeWorker;
@@ -113,16 +132,21 @@
         const ids = folderChanged ? sections.map(section => section.id) : [...pendingSourceIds];
         pendingSourceIds.clear(); pendingFolderChange = false;
         const latest = new Map((await ProjectStorage.listProjects()).map(project => [project.id, project]));
-        const foldersDiffer = folderChanged && JSON.stringify(await ProjectStorage.listFolders()) !== loadedFolderFingerprint;
+        const currentFolders = folderChanged || rawSagittalDisplay() ? await ProjectStorage.listFolders() : normalizationContext.folders;
+        const foldersDiffer = folderChanged && JSON.stringify(currentFolders) !== loadedFolderFingerprint;
         if (generation !== loadGeneration) continue;
         if (saving || busy || batchAlignmentUI?.saving) {
           ids.forEach(id => pendingSourceIds.add(id)); pendingFolderChange ||= folderChanged; return;
         }
+        // A new or moved-in section is not in the displayed IDs, but it changes
+        // the complete folder reference used by sagittal graph correction.
+        const membershipChanges = changedNormalizationMembership([...latest.values()], currentFolders);
+        for (const id of membershipChanges) if (!ids.includes(id)) ids.push(id);
         const changed = [], newlyStale = [];
         for (const id of ids) {
           const section = sections.find(item => item.id === id); if (!section) continue;
           const project = latest.get(id);
-          if (foldersDiffer || !project || sourceFingerprint(project) !== sourceFingerprint(section.project)) {
+          if (foldersDiffer || membershipChanges.has(id) || !project || sourceFingerprint(project) !== sourceFingerprint(section.project)) {
             changed.push(id); if (!staleSections.has(id)) newlyStale.push(id); sourceChanged = true;
             // Keep the original source for the existing per-field/CAS save
             // guards. A manual placement may still safely preserve a newer
@@ -156,7 +180,7 @@
     if (!persistent) noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 6500);
   }
   function options() {
-    return { mode: fixedMouseDisplay() ? 'normalized' : $('value-mode').value, outerEdgeWidth: fixedMouseDisplay() ? 2 : 0,
+    return { mode: rawSagittalDisplay() ? 'raw' : fixedMouseDisplay() ? 'normalized' : $('value-mode').value, outerEdgeWidth: fixedMouseDisplay() ? 2 : 0,
       ...(fixedMouseDisplay() ? { highValueFilter: { enabled: $('high-value-filter').checked,
         protectDepth: protectionDistance($('protection-distance').value) } } : {}),
       rangeMode: 'common', roiRegions: roiSelection.regions === null ? null : [...roiSelection.regions],
@@ -201,7 +225,7 @@
     }
     if (!view || !Array.isArray(view.ids) || view.ids.join('\n') !== sections.map(section => section.id).join('\n')) return;
     const saved = view.options || {};
-    $('value-mode').value = fixedMouseDisplay() || mouseRatioSeries() && view.mouseRatioDisplayVersion !== MOUSE_RATIO_DISPLAY_VERSION
+    $('value-mode').value = rawSagittalDisplay() ? 'raw' : fixedMouseDisplay() || mouseRatioSeries() && view.mouseRatioDisplayVersion !== MOUSE_RATIO_DISPLAY_VERSION
       ? 'normalized' : saved.mode === 'normalized' ? 'normalized' : 'raw';
     if (Array.isArray(saved.channels)) for (const input of document.querySelectorAll('input[name=channel]')) input.checked = saved.channels.includes(input.value);
     // A former raw d4-only QC view has no analyte in this fixed display.
@@ -322,11 +346,13 @@
     buildChannels(); syncSeriesRestrictions(); syncRatioControls();
   }
   function syncRatioControls() {
-    const fixed = fixedMouseDisplay();
+    const fixed = fixedMouseDisplay(), sagittal = rawSagittalDisplay(), fixedValue = fixed || sagittal;
     if (fixed) $('value-mode').value = 'normalized';
-    $('value-mode').hidden = fixed; $('value-mode').disabled = busy || !sections.length || fixed;
-    $('value-mode-fixed').hidden = !fixed;
-    $('value-mode-label').htmlFor = fixed ? '' : 'value-mode';
+    if (sagittal) $('value-mode').value = 'raw';
+    $('value-mode').hidden = fixedValue; $('value-mode').disabled = busy || !sections.length || fixedValue;
+    $('value-mode-fixed').hidden = !fixedValue;
+    $('value-mode-fixed').textContent = sagittal ? '原値（3D）' : '画素d4（従来）・外側2画素を非表示';
+    $('value-mode-label').htmlFor = fixedValue ? '' : 'value-mode';
     const ratioSeries = mouseRatioSeries(), ratio = mouseRatioMode();
     const standard = [...document.querySelectorAll('input[name=channel]')].find(input => input.value === MOUSE_STANDARD);
     if (standard) {
@@ -335,8 +361,9 @@
       standard.closest('label').hidden = fixed;
       standard.closest('label').title = ratio ? '内部標準のQC画像は「原値」に切り替えて表示できます。' : '';
     }
-    const help = $('value-mode-help'); help.hidden = !ratioSeries;
-    help.textContent = fixed
+    const help = $('value-mode-help'); help.hidden = !ratioSeries && !sagittal;
+    help.textContent = sagittal ? '3DとMSIプレビューは原値で表示します。補正値の図は Intensity Box Plot の「図の表示値」で選択できます。'
+      : fixed
       ? '各分子の原値 ÷ 同じ画素の Serotonin-d4-DPP（5-HT-d4）の原値。d4 > 0で計算する相対比で、濃度ではありません。測定範囲の外側2画素はMSI表示だけを非表示にします。内部の欠測穴は外周として扱いません。補正値・色の基準・箱ひげ図の集計対象は保持します。外周の信号を偽のピークと判断したものではありません。'
       : ratio
       ? '5分子を同じ画素の5-HT-d4信号で割った相対比です。濃度ではありません。d4 > 0で計算し、0・欠損は算出不可。P10による低値除外はしていません。内部標準自体のQCは「原値」で表示できます。'
@@ -424,6 +451,7 @@
   }
   async function load() {
     analysisUI?.beginLoad();
+    normalizationContext = { folders: [], projects: [] };
     batchAlignmentUI?.reset();
     cancelAlignment();
     setBusy(true); renderGeneration++; previewGeneration++; heGeneration++; detailGeneration++; highValueModel = null;
@@ -443,6 +471,7 @@
       hePlanes.forEach(canvas => { if (canvas) { canvas.width = 0; canvas.height = 0; } }); hePlanes.clear();
       sections.forEach(Stack3D.releaseSection); rendered.forEach(releaseRender);
       sections = loaded; rendered = []; commonRanges.clear(); hiddenSectionIds.clear(); dirtyPlacements.clear(); alignmentSaveGuards.clear(); staleSections.clear(); sourceChanged = false; selected = 0;
+      normalizationContext = { folders: source.folders, projects: source.allProjects };
       configureSeriesView();
       loadedFolderFingerprint = JSON.stringify(source.folders);
       if (!sections.length) {
@@ -980,7 +1009,7 @@
   }
   function onSourceChange(change) {
     const ids = change?.projectIds || [];
-    for (const id of ids) if (sections.some(section => section.id === id)) pendingSourceIds.add(id);
+    for (const id of ids) if (rawSagittalDisplay() || sections.some(section => section.id === id)) pendingSourceIds.add(id);
     if (!ids.length || change?.folderIds?.length) pendingFolderChange = true;
     flushSourceChanges();
   }
@@ -1090,6 +1119,7 @@
   global.AppVersion?.paint?.();
   analysisUI = Stack3DAnalysisUI.create({
     root: $('analysis-panel'), getSections: () => sections, getSeries: activeSeriesInfo, getSelected: () => selected, getOptions: options,
+    getNormalizationContext: () => normalizationContext,
     getDisplayedSectionIds: () => sections.filter((section, index) => index >= Number($('range-start').value) - 1 &&
       index <= Number($('range-end').value) - 1 && !hiddenSectionIds.has(section.id)).map(section => section.id),
     onSelect: id => { const index = sections.findIndex(section => section.id === id); if (index >= 0) selectSection(index); }, session
