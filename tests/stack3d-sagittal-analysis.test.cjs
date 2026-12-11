@@ -181,6 +181,14 @@ test('sagittal 3D, previews and ROI graphs share the Marmoset correction while r
     await seed(h, { oldView: true }); const before = await snapshot(page);
     await page.goto(h.baseURL + '/stack3d/index.html?series=' + SAGITTAL);
     await readyScene(page); await readyGraph(page, { valueMode: 'normalized', count: 1 });
+    // Section 1 also determines this fixture's common P99 window. Its factor
+    // scales both signal and window equally, so its raw/corrected preview can
+    // legitimately look identical. Section 3 has k=12/13, so both its values
+    // and the common numerical window change when the preview mode changes.
+    await page.evaluate(() => Atlas3D.selectSection(2));
+    await page.waitForFunction(id => Atlas3D.selected === 2 &&
+      Atlas3D.analysis.getState().result?.selection.sectionIds[0] === id, sectionId(3));
+    await readyGraph(page, { valueMode: 'normalized', count: 1 });
     await readyRenderMode(page, 'normalized');
     assert.equal(await page.locator('#value-mode').isVisible(), true);
     assert.equal(await page.locator('#value-mode').isEnabled(), true);
@@ -219,12 +227,12 @@ test('sagittal 3D, previews and ROI graphs share the Marmoset correction while r
       section.project.normalization == null && section.evaluation.profile == null)), true,
     'the scene correction must not replace the source project used by save and synchronization guards');
     let current = await result(page);
-    for (const channel of ['DA', 'NE', '5-HT']) assertStatistics(group(current, channel), oracle([1], channel));
+    for (const channel of ['DA', 'NE', '5-HT']) assertStatistics(group(current, channel), oracle([3], channel));
     assert.equal(group(current, '5-HT').unit, '5-HT/D4-5-HT ratio');
     assert.equal(group(current, 'DA').unit, 'normalized a.u.');
     assert.equal(group(current, 'DA').status, 'PROVISIONAL');
     await page.locator('#analysis-value-mode').selectOption('raw'); await readyGraph(page, { valueMode: 'raw' });
-    for (const channel of ['DA', 'NE', '5-HT']) assertStatistics(group(await result(page), channel), oracle([1], channel, false));
+    for (const channel of ['DA', 'NE', '5-HT']) assertStatistics(group(await result(page), channel), oracle([3], channel, false));
     assert.deepEqual(await scenePixels(page), correctedScene, 'raw graph must not change a corrected MSI scene');
     assert.equal(await previewImage(page), correctedPreview);
     await page.locator('#analysis-value-mode').selectOption('normalized'); await readyGraph(page, { valueMode: 'normalized' });
