@@ -41,6 +41,7 @@
     let controller = null, frame = 0, resizeFrame = 0, drawCallbacks = [], lastSize = '', calculationPending = false, exporting = false;
     let selectionNotice = '', failure = '', stale = false, staleIds = new Set(), lastOptions = '';
     let series = readSeries(), channelNotice = '', channelIds = [], moleculeButtons = [];
+    let normalizationPreparation = null;
     const listeners = [], worker = global.Stack3DAnalysisWorker?.create();
     function listen(target, event, handler) { target.addEventListener(event, handler); listeners.push([target, event, handler]); }
     function readSeries(source) {
@@ -48,10 +49,14 @@
         { id: 'legacy_marmoset', species: 'marmoset' };
     }
     function isMouse() { return series.species === 'mouse'; }
+    function isSagittal() {
+      return series.species === 'marmoset' && (series.plane === 'sagittal' || series.id === 'legacy_marmoset_sagittal');
+    }
     function restore() {
       Object.assign(state, { mode: 'selected', scope: 'all', sectionIds: [],
         roiNames: [], allRois: true, singleRoi: '', activeMolecule: isMouse() ? MOUSE_DEFAULT : 'DA',
-        axisMode: 'auto', sortOrder: 'median', toolbarMinimized: false, seriesId: series.id, sampleScope: 'roi' });
+        axisMode: 'auto', sortOrder: 'median', toolbarMinimized: false, seriesId: series.id, sampleScope: 'roi',
+        valueMode: isSagittal() ? 'normalized' : 'raw' });
       try {
         const saved = JSON.parse(sessionStorage.getItem(KEY + ':' + series.id) ||
           (series.id === 'legacy_marmoset' ? sessionStorage.getItem(KEY) : null));
@@ -68,21 +73,24 @@
           if (choices.includes(saved.activeMolecule)) state.activeMolecule = saved.activeMolecule;
           state.axisMode = saved.axisMode === 'full' ? 'full' : 'auto'; state.toolbarMinimized = saved.toolbarMinimized === true;
           state.sortOrder = saved.sortOrder === 'mean' ? 'mean' : 'median';
+          if (isSagittal() && ['raw', 'normalized'].includes(saved.valueMode)) state.valueMode = saved.valueMode;
         }
       } catch (_) {}
       channelNotice = ''; selectionNotice = '';
     }
     function syncSeries(source) {
       const next = readSeries(source);
-      if (next.id === series.id && next.species === series.species) return;
+      // The first direct link can have only an ID/species fallback. Refresh
+      // plane metadata once the section inventory is available as well.
+      if (next.id === series.id && next.species === series.species && next.plane === series.plane) { series = next; return; }
       save(); series = next; restore(); cancel(); state.result = null; drawCallbacks = [];
     }
     restore();
     root.classList.add('analysis-panel');
     root.innerHTML = '<div id="analysis-resizer" role="separator" tabindex="0" aria-label="グラフ領域の高さ" aria-orientation="horizontal" aria-controls="analysis-panel" title="ドラッグまたは上下矢印キーで高さを変更。ダブルクリックで元に戻す"></div>' +
       '<div class="analysis-header"><strong id="analysis-title">INTENSITY BOX PLOT</strong><span id="analysis-value-badge"></span><button id="analysis-layout-toggle" type="button">上下配置へ</button><button id="analysis-focus" type="button" aria-pressed="false">解析を広く表示</button><button id="analysis-expand" type="button" aria-pressed="false">拡大</button><button id="analysis-collapse" type="button" aria-expanded="true" aria-controls="analysis-body">折りたたむ</button><button id="analysis-toolbar-toggle" type="button" aria-expanded="true" aria-controls="analysis-toolbar">操作部を最小化</button></div>' +
-      '<div class="analysis-minibar" aria-label="最小化したグラフ操作部"><label class="analysis-mini-molecule"><span>分子</span><select id="analysis-molecule-select" aria-label="グラフに表示する分子"></select></label><label class="analysis-mini-sort"><span>並び順</span><select id="analysis-mini-sort-order" aria-label="グラフと統計表の並び順"><option value="median">中央値の高い順</option><option value="mean">平均値の高い順</option></select></label><span id="analysis-mini-summary"></span><span id="analysis-mini-axis"></span><button id="analysis-mini-export-excel" type="button" aria-describedby="analysis-export-status" disabled>表示中の分子をExcel出力</button><button id="analysis-mini-layout-toggle" type="button">上下配置へ</button><button id="analysis-mini-focus" type="button" aria-pressed="false">解析を広く表示</button><button id="analysis-toolbar-expand" type="button" aria-expanded="false" aria-controls="analysis-toolbar">操作部を表示</button></div>' +
-      '<div id="analysis-body" class="analysis-body"><p id="analysis-sample-scope" hidden></p><p id="analysis-channel-note" role="status" hidden></p><div id="analysis-toolbar"><div class="analysis-molecule-tabs" role="group" aria-label="グラフに表示する分子"><span class="analysis-molecule-label">表示する分子</span></div><div class="analysis-mode-row"><div class="analysis-modes" role="group" aria-label="グラフのまとめ方"><button type="button" data-analysis-mode="selected">選択切片</button><button type="button" data-analysis-mode="by-section">切片ごとに比較</button><button type="button" data-analysis-mode="pooled">同名領域を統合</button></div><label class="analysis-axis-control">縦軸<select id="analysis-axis-mode"><option value="auto">自動（P99基準）</option><option value="full">全範囲</option></select></label><label class="analysis-sort-control">並び順<select id="analysis-sort-order" aria-label="グラフと統計表の並び順"><option value="median">中央値の高い順</option><option value="mean">平均値の高い順</option></select></label><button id="analysis-export-excel" type="button" aria-describedby="analysis-export-status" disabled>表示中の分子をExcel出力</button><span id="analysis-pooling-note"></span></div><details class="analysis-controls"><summary id="analysis-conditions-summary">集計条件を変更</summary>' +
+      '<div class="analysis-minibar" aria-label="最小化したグラフ操作部"><label class="analysis-mini-value" hidden><span>図の表示値</span><select id="analysis-mini-value-mode" aria-label="図の表示値"><option value="raw">原値</option><option value="normalized">補正値</option></select></label><label class="analysis-mini-molecule"><span>分子</span><select id="analysis-molecule-select" aria-label="グラフに表示する分子"></select></label><label class="analysis-mini-sort"><span>並び順</span><select id="analysis-mini-sort-order" aria-label="グラフと統計表の並び順"><option value="median">中央値の高い順</option><option value="mean">平均値の高い順</option></select></label><span id="analysis-mini-summary"></span><span id="analysis-mini-axis"></span><button id="analysis-mini-export-excel" type="button" aria-describedby="analysis-export-status" disabled>表示中の分子をExcel出力</button><button id="analysis-mini-layout-toggle" type="button">上下配置へ</button><button id="analysis-mini-focus" type="button" aria-pressed="false">解析を広く表示</button><button id="analysis-toolbar-expand" type="button" aria-expanded="false" aria-controls="analysis-toolbar">操作部を表示</button></div>' +
+      '<div id="analysis-body" class="analysis-body"><p id="analysis-sample-scope" hidden></p><p id="analysis-normalization-note" role="status" hidden></p><p id="analysis-channel-note" role="status" hidden></p><div id="analysis-toolbar"><div class="analysis-molecule-tabs" role="group" aria-label="グラフに表示する分子"><span class="analysis-molecule-label">表示する分子</span></div><div class="analysis-mode-row"><label class="analysis-value-control" hidden>図の表示値<select id="analysis-value-mode" aria-label="図の表示値"><option value="raw">原値</option><option value="normalized">補正値</option></select></label><div class="analysis-modes" role="group" aria-label="グラフのまとめ方"><button type="button" data-analysis-mode="selected">選択切片</button><button type="button" data-analysis-mode="by-section">切片ごとに比較</button><button type="button" data-analysis-mode="pooled">同名領域を統合</button></div><label class="analysis-axis-control">縦軸<select id="analysis-axis-mode"><option value="auto">自動（P99基準）</option><option value="full">全範囲</option></select></label><label class="analysis-sort-control">並び順<select id="analysis-sort-order" aria-label="グラフと統計表の並び順"><option value="median">中央値の高い順</option><option value="mean">平均値の高い順</option></select></label><button id="analysis-export-excel" type="button" aria-describedby="analysis-export-status" disabled>表示中の分子をExcel出力</button><span id="analysis-pooling-note"></span></div><details class="analysis-controls"><summary id="analysis-conditions-summary">集計条件を変更</summary>' +
       '<div class="analysis-target"><span id="analysis-target-detail"></span><details id="analysis-target-list"><summary>対象切片一覧</summary><ul></ul></details></div><div class="analysis-range-controls"><label for="analysis-range">集計する切片（一覧番号）</label><input id="analysis-range" type="text" placeholder="5-20,24,30-35" autocomplete="off" aria-describedby="analysis-range-error"><button id="analysis-apply-range" type="button">適用</button><button id="analysis-all-sections" type="button">全切片</button><button id="analysis-use-display" type="button">3D表示範囲を取り込む</button></div>' +
       '<p id="analysis-range-error" role="alert" hidden></p><p id="analysis-selection-note" hidden></p><div class="analysis-roi-controls"><span>グラフの領域</span><div id="analysis-roi-checks"></div><select id="analysis-single-roi" aria-label="切片ごとに比較する領域"></select></div></details>' +
       '<div class="analysis-legend"><span>箱 P25–P75・中央値 ｜ ひげ P0–P99</span><span><i class="analysis-blue-dot"></i>≤ P99</span><span><i class="analysis-red-dot"></i>&gt; P99（集計に含む）</span><span>↑ 表示上限を超える画素（統計に含む）</span></div></div><p id="analysis-stale" role="status" hidden></p><p id="analysis-status" role="status" aria-live="polite"></p><p id="analysis-export-status" role="status" aria-live="polite" hidden></p><div id="analysis-charts"></div>' +
@@ -114,7 +122,8 @@
       if (!initialized) return;
       try { sessionStorage.setItem(KEY + ':' + series.id, JSON.stringify({ mode: state.mode, scope: state.scope, sectionIds: state.sectionIds,
         roiNames: state.roiNames, allRois: state.allRois, singleRoi: state.singleRoi, activeMolecule: state.activeMolecule,
-        axisMode: state.axisMode, sortOrder: state.sortOrder, toolbarMinimized: state.toolbarMinimized, sampleScope: state.sampleScope })); } catch (_) {}
+        axisMode: state.axisMode, sortOrder: state.sortOrder, toolbarMinimized: state.toolbarMinimized, sampleScope: state.sampleScope,
+        ...(isSagittal() ? { valueMode: state.valueMode } : {}) })); } catch (_) {}
     }
     function selectedSection() {
       const selected = options.getSelected();
@@ -126,10 +135,24 @@
     }
     function currentOptions() {
       const value = options.getOptions() || {};
-      const valueMode = value.mode === 'normalized' ? 'normalized' : 'raw';
+      const valueMode = (isSagittal() ? state.valueMode : value.mode) === 'normalized' ? 'normalized' : 'raw';
       return { channels: isMouse()
         ? channelIds.filter(channel => valueMode === 'raw' || channel !== MOUSE_STANDARD)
+        : isSagittal() ? CHANNELS.slice()
         : CHANNELS.filter(channel => (value.channels || CHANNELS).includes(channel)), valueMode, sampleScope: 'roi' };
+    }
+    function setValueMode(value) {
+      if (!isSagittal() || !['raw', 'normalized'].includes(value) || state.valueMode === value) return;
+      state.valueMode = value; lastOptions = JSON.stringify(currentOptions()); schedule();
+    }
+    function normalizationNote() {
+      if (!isSagittal() || state.loading || currentOptions().valueMode !== 'normalized') return '';
+      const prepared = normalizationPreparation;
+      const description = prepared?.provenance?.transient
+        ? '図の暫定補正：5-HT＝画素ごとの5-HT/D4、DA・NE＝原値×（グループ基準D4/切片D4中央値）。参照は読込時に固定します。濃度ではありません。'
+        : prepared?.savedSectionIds?.length ? '保存済みの補正設定を使用します。'
+        : '利用できる補正設定がありません。';
+      return [description, ...(prepared?.notes || [])].join(' ');
     }
     function updateDisplay() {
       const available = currentOptions().channels;
@@ -152,6 +175,11 @@
       }
       $('analysis-molecule-select').disabled = state.loading || !available.length;
       $('analysis-molecule-select').value = state.activeMolecule;
+      for (const id of ['analysis-value-mode', 'analysis-mini-value-mode']) {
+        $(id).closest('label').hidden = !isSagittal();
+        $(id).disabled = state.loading || !sections.length;
+        $(id).value = currentOptions().valueMode;
+      }
       $('analysis-axis-mode').value = state.axisMode;
       $('analysis-sort-order').value = state.sortOrder;
       $('analysis-mini-sort-order').value = state.sortOrder;
@@ -232,6 +260,14 @@
           layerRuleVersion: result.layerRuleVersion || '', layerDefinitions: JSON.stringify(result.layerDefinitions || []),
           pooling: result.mode === 'pooled' ? '全有効画素を統合（画素数による重み）' : '',
           statisticsSource: 'グラフの集計結果。表示用の間引き点群からは再計算しません。',
+          ...(isSagittal() ? {
+            sceneValueMode: options.getOptions()?.mode || 'raw',
+            normalizationApplied: result.valueMode === 'normalized',
+            normalizationStatus: normalizationPreparation?.status || 'UNAVAILABLE',
+            normalizationSource: normalizationPreparation?.provenance?.source || 'none',
+            normalizationReasonCodes: (normalizationPreparation?.reasonCodes || []).join('; '),
+            normalizationProvenance: JSON.stringify(normalizationPreparation?.provenance || null)
+          } : {}),
           sdConvention: '画素間の母標準偏差', stale: false
         } });
         const name = global.ExcelIO.sanitizeFileComponent(`${series.id}_${channel.name || channel.key}_${result.mode}`);
@@ -300,10 +336,15 @@
       for (const id of ['analysis-range', 'analysis-apply-range', 'analysis-all-sections', 'analysis-use-display']) $(id).disabled = selectedMode || state.loading || !sections.length;
       $('analysis-roi-checks').hidden = state.mode === 'by-section'; $('analysis-single-roi').hidden = state.mode !== 'by-section';
       for (const input of root.querySelectorAll('.analysis-roi-controls input,.analysis-roi-controls select')) input.disabled = state.loading || !sections.length;
-      $('analysis-value-badge').textContent = opts.valueMode === 'normalized' ? (isMouse() ? '5-HT-d4補正（相対比）' : '補正値') : '原値';
+      $('analysis-value-badge').textContent = opts.valueMode === 'normalized'
+        ? (isMouse() ? '5-HT-d4補正（相対比）' : isSagittal() && normalizationPreparation?.provenance?.transient ? '補正値（暫定）' : '補正値') : '原値';
       $('analysis-pooling-note').textContent = state.mode === 'pooled' ? '全有効画素を統合（画素数による重み）' : state.mode === 'by-section' ? '同じ領域を切片ごとに比較' : '選択中の切片にある領域を比較';
-      $('analysis-sample-scope').hidden = !isMouse();
-      $('analysis-sample-scope').textContent = `ROI内の有効画素を集計します。切片・領域は「集計条件を変更」で選択できます。3Dの領域表示・閾値・分子のチェックとは独立しています。${options.getOptions()?.outerEdgeWidth === 2 ? 'ROI内なら3Dで非表示にした外側2画素も集計に含みます。' : ''}`;
+      $('analysis-sample-scope').hidden = !isMouse() && !isSagittal();
+      $('analysis-sample-scope').textContent = isSagittal()
+        ? '3Dは原値で表示します。図の分子・表示値・ROIは、このパネルで独立して選べます。'
+        : `ROI内の有効画素を集計します。切片・領域は「集計条件を変更」で選択できます。3Dの領域表示・閾値・分子のチェックとは独立しています。${options.getOptions()?.outerEdgeWidth === 2 ? 'ROI内なら3Dで非表示にした外側2画素も集計に含みます。' : ''}`;
+      const correctionNote = normalizationNote();
+      $('analysis-normalization-note').textContent = correctionNote; $('analysis-normalization-note').hidden = !correctionNote;
       root.querySelector('.analysis-footnote').textContent = isMouse()
         ? 'n＝ROI内の対象分子の有限値の画素数（ゼロを含む）。SD＝画素間の母標準偏差。補正値は同一画素の Serotonin-d4-DPP に対する相対比で、補正不能な画素は除外します。3Dの透過・領域表示は集計に影響しません。濃度・面積・体積への換算は行っていません。'
         : 'n＝有限値の画素数。SD＝画素間の母標準偏差。統計量は元のROIの全有効画素から算出し、3Dの透過・表示範囲には依存しません。分子ごとに軸と単位が異なります。';
@@ -520,6 +561,8 @@
       if (button && !button.disabled) setActiveMolecule(button.dataset.analysisMolecule);
     });
     listen($('analysis-molecule-select'), 'change', event => setActiveMolecule(event.target.value));
+    listen($('analysis-value-mode'), 'change', event => setValueMode(event.target.value));
+    listen($('analysis-mini-value-mode'), 'change', event => setValueMode(event.target.value));
     listen($('analysis-axis-mode'), 'change', event => setAxisMode(event.target.value));
     listen($('analysis-sort-order'), 'change', event => setSortOrder(event.target.value));
     listen($('analysis-mini-sort-order'), 'change', event => setSortOrder(event.target.value));
@@ -547,7 +590,7 @@
     const layout = global.Stack3DAnalysisResize?.create({ panel: root, scenePanel: root.closest('.scene-panel'), scene: document.getElementById('scene'), onResize: requestRedraw });
     updateControls();
     return {
-      beginLoad() { cancel(); syncSeries(); initialized = false; state.loading = true; sections = []; buildMolecules(); core.clearCache(); failure = ''; stale = false; staleIds.clear(); clearResults('切片を読み込んでいます…'); root.setAttribute('aria-busy', 'true'); updateControls(); },
+      beginLoad() { cancel(); syncSeries(); initialized = false; state.loading = true; sections = []; normalizationPreparation = null; buildMolecules(); core.clearCache(); failure = ''; stale = false; staleIds.clear(); clearResults('切片を読み込んでいます…'); root.setAttribute('aria-busy', 'true'); updateControls(); },
       setSections() {
         cancel();
         syncSeries(options.getSections() || []);
@@ -556,6 +599,21 @@
         sections = (options.getSections() || []).map(section => ({ ...section,
           project: typeof global.structuredClone === 'function' ? global.structuredClone(section.project) : JSON.parse(JSON.stringify(section.project)),
           channels: { ...section.channels } }));
+        normalizationPreparation = null;
+        if (isSagittal()) {
+          try {
+            if (!global.Stack3DGraphNormalization?.prepare) throw new Error('図の補正計算機能を読み込めませんでした。再読込してください。');
+            const prepared = global.Stack3DGraphNormalization.prepare(sections, { ...(options.getNormalizationContext?.() || {}), series });
+            sections = prepared.sections;
+            // Keep only lightweight calculation metadata in the public UI state
+            // and export conditions; rasters remain in the analysis snapshot.
+            const { sections: preparedSections, ...metadata } = prepared;
+            normalizationPreparation = metadata;
+          } catch (error) {
+            normalizationPreparation = { status: 'UNAVAILABLE', derivedSectionIds: [], savedSectionIds: [],
+              reasonCodes: ['GRAPH_NORMALIZATION_UNAVAILABLE'], notes: [String(error?.message || error)], provenance: null };
+          }
+        }
         buildMolecules();
         state.loading = false; stale = false; staleIds.clear(); failure = '';
         const ids = new Set(sections.map(section => section.id));
@@ -567,7 +625,7 @@
         }
         initialized = true; updateRois(); syncRangeInput(); setError(''); lastOptions = JSON.stringify(currentOptions()); schedule();
       },
-      loadFailed(message) { cancel(); state.loading = false; sections = []; core.clearCache(); failure = message?.message || String(message || '切片を読み込めませんでした。'); clearResults(failure); root.setAttribute('aria-busy', 'false'); updateControls(); },
+      loadFailed(message) { cancel(); state.loading = false; sections = []; normalizationPreparation = null; core.clearCache(); failure = message?.message || String(message || '切片を読み込めませんでした。'); clearResults(failure); root.setAttribute('aria-busy', 'false'); updateControls(); },
       selectionChanged() {
         if (!initialized || disposed || state.loading) return;
         if (state.mode === 'selected') { updateRois(); schedule(); }
@@ -584,8 +642,9 @@
         stale = staleIds.size > 0; updateControls();
         if (state.result) $('analysis-status').textContent += $('analysis-status').textContent.includes('更新前') ? '' : ' · 更新前の読込データ';
       },
-      getState() { return { ...state, sectionIds: state.sectionIds.slice(), roiNames: state.roiNames.slice(), targetIds: targetIds(), stale, failure, generation, layout: layout?.getState() }; },
-      setActiveMolecule, setToolbarMinimized, setAxisMode, setSortOrder, exportGraphExcel,
+      getState() { return { ...state, valueMode: currentOptions().valueMode, normalization: normalizationPreparation,
+        sectionIds: state.sectionIds.slice(), roiNames: state.roiNames.slice(), targetIds: targetIds(), stale, failure, generation, layout: layout?.getState() }; },
+      setActiveMolecule, setToolbarMinimized, setAxisMode, setSortOrder, setValueMode, exportGraphExcel,
       dispose() { cancel(); disposed = true; save(); observer?.disconnect(); layout?.dispose(); worker?.dispose(); core.clearCache(); sections = []; cancelAnimationFrame(resizeFrame); for (const [target, event, handler] of listeners) target.removeEventListener(event, handler); drawCallbacks = []; state.result = null; }
     };
   }
