@@ -60,7 +60,8 @@ test('numeric Cor order ignores missing identifiers and advances ordinal Z only 
   assert.deepEqual(plain(c.Stack3D.sortCoronal(input).map(p => p.displayName)), ['Cor_1_2', 'Cor_1_10', 'Cor_2_1', 'Cor_2_9', 'Cor_10_1']);
   assert.deepEqual(plain(c.Stack3D.naturalCor('Cor_001-02 (copy)')), { group: 1, section: 2, canonical: 'Cor_1_2' });
   assert.equal(c.Stack3D.naturalCor('Cor_1_2unknown'), null);
-  const sections = await c.Stack3D.loadSections(input, { storage: f.storage, onProgress: event => progress.push(event) });
+  await assert.rejects(c.Stack3D.loadSections(input, { storage: f.storage }), /異なる系列/);
+  const sections = await c.Stack3D.loadSections(c.Stack3D.sortCoronal(input), { storage: f.storage, onProgress: event => progress.push(event) });
   assert.deepEqual(plain(sections.map(s => [s.id, s.index, s.zIndex])), [['first', 0, 0], ['second', 1, 1], ['later', 2, 2], ['missing-standard', 3, 3]]);
   assert.equal(sections.errors.length, 1);
   assert.equal(sections.errors[0].id, 'unreadable');
@@ -68,6 +69,63 @@ test('numeric Cor order ignores missing identifiers and advances ordinal Z only 
   assert.equal(progress.at(-1).completed, 5);
   assert.equal(progress.at(-1).loaded, 4);
   assert.deepEqual(plain(input), before, 'loading and sorting cannot modify project metadata');
+});
+
+test('sagittal names form a separate numerically ordered series while Cor-only APIs stay compatible', () => {
+  const c = app(), input = ['Sag_10_1', 'Cor_1_1', 'Sag_2_1', 'Sag_1_10', 'Sag-1-2', 'Sag_1_2unknown'];
+  assert.deepEqual(plain(c.Stack3D.sortSections(input)), ['Cor_1_1', 'Sag-1-2', 'Sag_1_10', 'Sag_2_1', 'Sag_10_1']);
+  assert.deepEqual(plain(c.Stack3D.sortCoronal(input)), ['Cor_1_1']);
+  assert.equal(c.Stack3D.naturalCor('Sag_1_1'), null);
+  assert.deepEqual(plain(c.Stack3D.naturalSection('Sag_001-02 (copy)')), { group: 1, section: 2, canonical: 'Sag_1_2' });
+  assert.deepEqual(plain(c.Stack3D.seriesOf({ displayName: 'Sag_5_2' })), {
+    id: 'legacy_marmoset_sagittal', name: 'Marmoset / Sagittal', species: 'marmoset', coordinateMode: 'physical', plane: 'sagittal' });
+  for (const project of [{ displayName: 'Sag_1_1', plane: 'coronal' }, { displayName: 'Cor_1_1', plane: 'sagittal' },
+    { displayName: 'Sag_1_1', plane: 'horizontal' }, { displayName: 'Sag_9007199254740992_1' }]) {
+    assert.equal(c.Stack3D.naturalSection(project), null, 'conflicting or unsafe identifiers do not acquire a display order');
+  }
+});
+
+test('sagittal loading preserves measured values, ROI, saved rotations and normalization', async () => {
+  const c = app(), f = fixture(c);
+  f.entries.forEach((entry, i) => {
+    entry.project.displayName = ['Sag_1_2', 'Sag_1_10', 'Sag_2_1'][i];
+    entry.project.roi = { roi_items: { Hippocampus: [{ poly_msi: [[0, 0], [2, 0], [1, 1]] }] } };
+  });
+  const projects = f.entries.map(entry => entry.project), metadata = plain(projects);
+  const values = f.entries.map(entry => Object.fromEntries(Object.entries(entry.rasters).map(([key, r]) => [key, bits(r.values)])));
+  const sections = await c.Stack3D.loadSections([...projects].reverse(), { storage: f.storage });
+  assert.equal(sections.errors.length, 0);
+  assert.deepEqual(plain(sections.map(s => [s.name, s.zIndex])), [['Sag_1_2', 0], ['Sag_1_10', 1], ['Sag_2_1', 2]]);
+  assert.equal(sections[0].angleDeg, -86, 'the saved Viewer orientation applies without an invented sagittal rotation');
+  assert.equal(sections[0].channels.DA.normalized[1], sections[1].channels.DA.normalized[1]);
+  assert.equal(sections[2].channels.DA.normalized, null, 'unavailable correction is not replaced by raw intensity');
+  assert.deepEqual(plain(c.Stack3D.roiSummary(sections[0])), { visiblePolygons: 1, totalPolygons: 1 });
+  assert.deepEqual(plain(projects), metadata);
+  assert.deepEqual(f.entries.map(entry => Object.fromEntries(Object.entries(entry.rasters).map(([key, r]) => [key, bits(r.values)]))), values);
+});
+
+test('mixed planes and duplicate sagittal identifiers are rejected before raster reads', async () => {
+  const c = app(), reads = [], storage = { getValueRaster: async key => { reads.push(key); return null; } };
+  const sag = { id: 'sag', displayName: 'Sag_1_1' };
+  await assert.rejects(c.Stack3D.loadSections([sag, { id: 'cor', displayName: 'Cor_1_1' }], { storage }), /異なる系列/);
+  await assert.rejects(c.Stack3D.loadSections([sag, { id: 'copy', displayName: 'Sag_01-01 (copy)' }], { storage }), /同じ切片番号/);
+  const explicit = { id: 'explicit', displayName: 'Section A', plane: 'sagittal',
+    atlas: { seriesId: 'shared-id', species: 'marmoset', sectionNumber: 1 } };
+  await assert.rejects(c.Stack3D.loadSections([explicit, { ...explicit, id: 'other-plane', plane: 'coronal',
+    atlas: { ...explicit.atlas, sectionNumber: 2 } }], { storage }), /断面/);
+  assert.equal(reads.length, 0);
+});
+
+test('explicit sagittal section numbers keep their gaps and do not rely on legacy names', async () => {
+  const c = app(), f = fixture(c), projects = f.entries.slice(0, 2).map((entry, index) => ({ ...entry.project,
+    displayName: index === 0 ? 'Z' : 'A', plane: 'sagittal',
+    atlas: { seriesId: 'registered-sagittal', species: 'marmoset', sectionNumber: index === 0 ? 2 : '5' } }));
+  const sections = await c.Stack3D.loadSections([...projects].reverse(), { storage: f.storage });
+  assert.equal(sections.errors.length, 0);
+  assert.deepEqual(plain(sections.map(s => [s.name, s.zIndex])), [['Z', 1], ['A', 4]]);
+  for (const sectionNumber of [true, '', ' ', 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(c.Stack3D.naturalSection({ ...projects[0], atlas: { ...projects[0].atlas, sectionNumber } }), null);
+  }
 });
 
 test('physical anisotropic XY and saved 94 degree orientation exclude camera pan and zoom', () => {

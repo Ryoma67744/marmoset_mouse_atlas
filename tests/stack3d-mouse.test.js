@@ -35,9 +35,9 @@ test('confirmed mouse order is metadata-based and does not consume or rewrite le
   assert.deepEqual(plain(input), before);
   assert.equal(c.Stack3D.naturalCor({ ...target, plane: 'sagittal' }), null);
   assert.equal(c.Stack3D.naturalCor({ ...target, atlas: { ...target.atlas, sectionNumber: 1.5 } }), null);
-  assert.deepEqual(plain(c.Stack3D.seriesOf(target)), { id: 'mouse_tissue_1set', name: 'tissue_1set', species: 'mouse', coordinateMode: 'pixel' });
+  assert.deepEqual(plain(c.Stack3D.seriesOf(target)), { id: 'mouse_tissue_1set', name: 'tissue_1set', species: 'mouse', coordinateMode: 'pixel', plane: 'coronal' });
   assert.deepEqual(plain(c.Stack3D.seriesOf({ displayName: 'Cor_2_3' })),
-    { id: 'legacy_marmoset', name: 'Marmoset', species: 'marmoset', coordinateMode: 'physical' });
+    { id: 'legacy_marmoset', name: 'Marmoset', species: 'marmoset', coordinateMode: 'physical', plane: 'coronal' });
   assert.deepEqual(plain(c.Stack3D.sortCoronal(['Cor_2_1', 'Cor_1_10', 'Cor_1_2'])), ['Cor_1_2', 'Cor_1_10', 'Cor_2_1']);
 });
 

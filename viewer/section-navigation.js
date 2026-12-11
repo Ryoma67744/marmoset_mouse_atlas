@@ -35,8 +35,8 @@
 
     function identity(value) {
       if (!value) return '';
-      const series = ordering.seriesOf(value), order = ordering.naturalCor(value);
-      return JSON.stringify([value.id, series.id, series.species, series.coordinateMode, order && order.canonical]);
+      const series = ordering.seriesOf(value), order = ordering.naturalSection(value);
+      return JSON.stringify([value.id, series.id, series.species, series.coordinateMode, series.plane, order && order.canonical]);
     }
     function setPending(value) {
       pending = !!value;

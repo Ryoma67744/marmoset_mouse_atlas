@@ -19,16 +19,36 @@ const remote = project => ({ id: project.id, display_name: project.displayName,
   meta: { atlas: project.atlas, plane: project.plane }, state: {} });
 
 test('shared ordering API has parity with the production Stack3D functions', () => {
-  const cases = [null, {}, 'Cor_001-02 (copy)', 'Cor_1_2unknown', cor('Cor_2_3'),
+  const cases = [null, {}, 'Cor_001-02 (copy)', 'Cor_1_2unknown', cor('Cor_2_3'), 'Sag-01-02', cor('Sag_2_1'),
     mouse(11), mouse('12'), mouse(1.5), mouse(2, { plane: 'sagittal' }),
     mouse(3, { atlas: { seriesId: 'other', sectionNumber: true } }), { project: mouse(4) }];
   for (const value of cases) {
     assert.deepEqual(plain(nav.seriesOf(value)), plain(context.Stack3D.seriesOf(value)));
     assert.deepEqual(plain(nav.naturalCor(value)), plain(context.Stack3D.naturalCor(value)));
+    assert.deepEqual(plain(nav.naturalSection(value)), plain(context.Stack3D.naturalSection(value)));
   }
   const input = [mouse(11), cor('Cor_2_1'), mouse(2), cor('Cor_1_10'), cor('Cor_1_2'),
-    mouse(12), { id: 'unknown', displayName: 'Other' }];
+    mouse(12), cor('Sag_1_10'), cor('Sag_1_2'), { id: 'unknown', displayName: 'Other' }];
   assert.deepEqual(plain(nav.sortCoronal(input)), plain(context.Stack3D.sortCoronal(input)));
+  assert.deepEqual(plain(nav.sortSections(input)), plain(context.Stack3D.sortSections(input)));
+});
+
+test('sagittal navigation and remote catalogue stay inside the sagittal series', () => {
+  const current = cor('Sag_1_10'), earlier = cor('Sag-1-2'), later = cor('Sag_2_1');
+  const result = nav.buildCatalog(current, [current, cor('Cor_1_1'), mouse(1)],
+    [remote(earlier), remote(current), remote(later), remote(cor('Cor_2_1'))]);
+  assert.equal(result.status, 'ready'); assert.equal(result.complete, true);
+  assert.equal(result.previous.id, earlier.id); assert.equal(result.next.id, later.id);
+  assert.equal(result.previous.localAvailable, false);
+  assert.equal(nav.seriesOf(result.items[1]).id, 'legacy_marmoset_sagittal');
+  const duplicate = nav.buildCatalog(current, [current, cor('Sag_01-10 (copy)', 'copy')]);
+  assert.equal(duplicate.status, 'ambiguous'); assert.equal(duplicate.next, null); assert.equal(duplicate.previous, null);
+});
+
+test('explicit sagittal catalogue never navigates into a different plane with the same series ID', () => {
+  const current = mouse(11, { plane: 'sagittal' });
+  const result = nav.buildCatalog(current, [mouse(10, { plane: 'sagittal' }), current, mouse(12)]);
+  assert.equal(result.status, 'ready'); assert.equal(result.previous.id, 'mouse-10'); assert.equal(result.next, null);
 });
 
 test('confirmed mouse numbers govern neighbors, not names, candidate IDs or 3D selections', () => {
