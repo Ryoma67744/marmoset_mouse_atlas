@@ -26,7 +26,7 @@
   const activeSeriesInfo = () => availableSeries.find(item => item.id === activeSeries) || { id: activeSeries, name: 'Marmoset', species: 'marmoset', coordinateMode: 'physical' };
   const pixelSeries = () => activeSeriesInfo().coordinateMode === 'pixel';
   const sagittalSeries = () => activeSeriesInfo().plane === 'sagittal';
-  const rawSagittalDisplay = () => activeSeriesInfo().species === 'marmoset' && sagittalSeries();
+  const marmosetSagittalSeries = () => activeSeriesInfo().species === 'marmoset' && sagittalSeries();
   const brainContextAvailable = () => !pixelSeries() && !sagittalSeries() && activeSeriesInfo().species === 'marmoset';
   const seriesLabel = info => info.id === 'legacy_marmoset' ? 'Marmoset / Coronal'
     : info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal'
@@ -41,11 +41,14 @@
     sections.every(section => section.project?.normalization?.mode === 'pixel_ratio');
   const fixedMouseDisplay = () => activeSeries === 'mouse_tissue_1set' && pixelSeries() && mouseRatioSeries();
   const mouseRatioMode = () => mouseRatioSeries() && $('value-mode').value === 'normalized';
-  const valueModeLabel = () => rawSagittalDisplay() || $('value-mode').value === 'raw' ? '原値' : mouseRatioSeries() ? '5-HT-d4補正・相対比' : '補正値';
+  const valueModeLabel = () => $('value-mode').value === 'raw' ? '原値' : mouseRatioSeries() ? '5-HT-d4補正・相対比'
+    : normalizationPreparation?.provenance?.transient ? '補正値（暫定）' : '補正値';
   const defaultSpacing = () => pixelSeries() ? finite(sections[0]?.project?.atlas?.displaySpacing, 2) : DEFAULT_SPACING;
   const viewState = () => session.get(viewKey());
   let sections = [], rendered = [], renderer = null, selected = 0, previewKind = 'MSI';
   let normalizationContext = { folders: [], projects: [] };
+  let normalizationPreparation = null;
+  const normalizedSectionsById = new Map();
   let highValueModel = null;
   let roiSelection = Stack3D.normalizeRoiSelection({});
   let roiInventory = [];
@@ -107,7 +110,7 @@
   }
   function changedNormalizationMembership(projects, folders) {
     const changed = new Set();
-    if (!rawSagittalDisplay()) return changed;
+    if (!marmosetSagittalSeries()) return changed;
     const groups = new Map();
     for (const section of sections) {
       const group = NormalizationScope.groupForFolder(section.project.folderId, normalizationContext.folders);
@@ -132,7 +135,7 @@
         const ids = folderChanged ? sections.map(section => section.id) : [...pendingSourceIds];
         pendingSourceIds.clear(); pendingFolderChange = false;
         const latest = new Map((await ProjectStorage.listProjects()).map(project => [project.id, project]));
-        const currentFolders = folderChanged || rawSagittalDisplay() ? await ProjectStorage.listFolders() : normalizationContext.folders;
+        const currentFolders = folderChanged || marmosetSagittalSeries() ? await ProjectStorage.listFolders() : normalizationContext.folders;
         const foldersDiffer = folderChanged && JSON.stringify(currentFolders) !== loadedFolderFingerprint;
         if (generation !== loadGeneration) continue;
         if (saving || busy || batchAlignmentUI?.saving) {
@@ -180,7 +183,7 @@
     if (!persistent) noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 6500);
   }
   function options() {
-    return { mode: rawSagittalDisplay() ? 'raw' : fixedMouseDisplay() ? 'normalized' : $('value-mode').value, outerEdgeWidth: fixedMouseDisplay() ? 2 : 0,
+    return { mode: fixedMouseDisplay() ? 'normalized' : $('value-mode').value, outerEdgeWidth: fixedMouseDisplay() ? 2 : 0,
       ...(fixedMouseDisplay() ? { highValueFilter: { enabled: $('high-value-filter').checked,
         protectDepth: protectionDistance($('protection-distance').value) } } : {}),
       rangeMode: 'common', roiRegions: roiSelection.regions === null ? null : [...roiSelection.regions],
@@ -188,6 +191,23 @@
       roiLegacyVisibleOnlyNames: [...roiSelection.legacyVisibleOnlyNames],
       channels: Array.from(document.querySelectorAll('input[name=channel]:checked'), input => input.value)
         .filter(name => !(fixedMouseDisplay() || mouseRatioMode()) || name !== MOUSE_STANDARD), threshold: finite($('threshold').value, 0) };
+  }
+  function prepareNormalization() {
+    normalizationPreparation = null; normalizedSectionsById.clear();
+    if (!marmosetSagittalSeries()) return;
+    try {
+      normalizationPreparation = Stack3DGraphNormalization.prepare(sections, { ...normalizationContext, series: activeSeriesInfo() });
+      for (const section of normalizationPreparation.sections) normalizedSectionsById.set(section.id, section);
+    } catch (error) {
+      normalizationPreparation = { sections, status: 'UNAVAILABLE', derivedSectionIds: [], savedSectionIds: [],
+        reasonCodes: ['GRAPH_NORMALIZATION_UNAVAILABLE'], notes: [String(error?.message || error)], provenance: null };
+    }
+  }
+  function displaySection(section, mode = options().mode) {
+    const corrected = mode === 'normalized' && normalizedSectionsById.get(section.id);
+    // Saved source objects remain authoritative for placement/cloud writes.
+    // Only rendering receives the shared, read-only correction snapshot.
+    return corrected ? Stack3DGraphNormalization.viewSection(section, corrected) : section;
   }
   function sectionRenderOptions(section, current) {
     if (!fixedMouseDisplay() || !current.highValueFilter?.enabled) return current;
@@ -225,7 +245,7 @@
     }
     if (!view || !Array.isArray(view.ids) || view.ids.join('\n') !== sections.map(section => section.id).join('\n')) return;
     const saved = view.options || {};
-    $('value-mode').value = rawSagittalDisplay() ? 'raw' : fixedMouseDisplay() || mouseRatioSeries() && view.mouseRatioDisplayVersion !== MOUSE_RATIO_DISPLAY_VERSION
+    $('value-mode').value = fixedMouseDisplay() || mouseRatioSeries() && view.mouseRatioDisplayVersion !== MOUSE_RATIO_DISPLAY_VERSION
       ? 'normalized' : saved.mode === 'normalized' ? 'normalized' : 'raw';
     if (Array.isArray(saved.channels)) for (const input of document.querySelectorAll('input[name=channel]')) input.checked = saved.channels.includes(input.value);
     // A former raw d4-only QC view has no analyte in this fixed display.
@@ -346,13 +366,13 @@
     buildChannels(); syncSeriesRestrictions(); syncRatioControls();
   }
   function syncRatioControls() {
-    const fixed = fixedMouseDisplay(), sagittal = rawSagittalDisplay(), fixedValue = fixed || sagittal;
+    const fixed = fixedMouseDisplay(), sagittal = marmosetSagittalSeries();
     if (fixed) $('value-mode').value = 'normalized';
-    if (sagittal) $('value-mode').value = 'raw';
-    $('value-mode').hidden = fixedValue; $('value-mode').disabled = busy || !sections.length || fixedValue;
-    $('value-mode-fixed').hidden = !fixedValue;
-    $('value-mode-fixed').textContent = sagittal ? '原値（3D）' : '画素d4（従来）・外側2画素を非表示';
-    $('value-mode-label').htmlFor = fixedValue ? '' : 'value-mode';
+    $('value-mode').hidden = fixed; $('value-mode').disabled = busy || !sections.length || fixed;
+    $('value-mode-fixed').hidden = !fixed;
+    $('value-mode-fixed').textContent = '画素d4（従来）・外側2画素を非表示';
+    $('value-mode-label').textContent = sagittal ? '3Dの表示値' : '表示値';
+    $('value-mode-label').htmlFor = fixed ? '' : 'value-mode';
     const ratioSeries = mouseRatioSeries(), ratio = mouseRatioMode();
     const standard = [...document.querySelectorAll('input[name=channel]')].find(input => input.value === MOUSE_STANDARD);
     if (standard) {
@@ -362,12 +382,15 @@
       standard.closest('label').title = ratio ? '内部標準のQC画像は「原値」に切り替えて表示できます。' : '';
     }
     const help = $('value-mode-help'); help.hidden = !ratioSeries && !sagittal;
-    help.textContent = sagittal ? '3DとMSIプレビューは原値で表示します。補正値の図は Intensity Box Plot の「図の表示値」で選択できます。'
+    help.textContent = sagittal ? '3DとMSIプレビューの原値／補正値を選べます。図の値は Intensity Box Plot の「図の表示値」で独立して選べます。'
       : fixed
       ? '各分子の原値 ÷ 同じ画素の Serotonin-d4-DPP（5-HT-d4）の原値。d4 > 0で計算する相対比で、濃度ではありません。測定範囲の外側2画素はMSI表示だけを非表示にします。内部の欠測穴は外周として扱いません。補正値・色の基準・箱ひげ図の集計対象は保持します。外周の信号を偽のピークと判断したものではありません。'
       : ratio
       ? '5分子を同じ画素の5-HT-d4信号で割った相対比です。濃度ではありません。d4 > 0で計算し、0・欠損は算出不可。P10による低値除外はしていません。内部標準自体のQCは「原値」で表示できます。'
       : '保存された原値を表示しています。Serotonin-d4-DPPは噴霧した内部標準のQC信号です。';
+    if (sagittal && $('value-mode').value === 'normalized' && normalizationPreparation?.notes?.length) {
+      help.textContent += ' ' + normalizationPreparation.notes.join(' ');
+    }
     $('open-section').firstChild.textContent = fixed ? '全画素の個別ビューを開く ' : 'この断面を開く ';
     syncHighValueControls();
   }
@@ -452,6 +475,7 @@
   async function load() {
     analysisUI?.beginLoad();
     normalizationContext = { folders: [], projects: [] };
+    normalizationPreparation = null; normalizedSectionsById.clear();
     batchAlignmentUI?.reset();
     cancelAlignment();
     setBusy(true); renderGeneration++; previewGeneration++; heGeneration++; detailGeneration++; highValueModel = null;
@@ -472,6 +496,7 @@
       sections.forEach(Stack3D.releaseSection); rendered.forEach(releaseRender);
       sections = loaded; rendered = []; commonRanges.clear(); hiddenSectionIds.clear(); dirtyPlacements.clear(); alignmentSaveGuards.clear(); staleSections.clear(); sourceChanged = false; selected = 0;
       normalizationContext = { folders: source.folders, projects: source.allProjects };
+      prepareNormalization();
       configureSeriesView();
       loadedFolderFingerprint = JSON.stringify(source.folders);
       if (!sections.length) {
@@ -586,13 +611,14 @@
     $('mode-label').textContent = current.channels.length ? current.channels.map(Stack3D.analyteLabel).join(' + ') : '分子を選択'; $('render-state').textContent = '表示を更新中…';
     $('save-image').disabled = true;
     if (current.rangeMode === 'common') {
-      if (!commonRanges.has(current.mode)) commonRanges.set(current.mode, Stack3D.computeCommonRanges(enabled, current.mode));
+      if (!commonRanges.has(current.mode)) commonRanges.set(current.mode, Stack3D.computeCommonRanges(enabled.map(section => displaySection(section, current.mode)), current.mode));
       current.commonRanges = commonRanges.get(current.mode);
     }
     let unavailable = 0;
     for (let i = 0; i < sections.length; i++) {
       if (generation !== renderGeneration) return;
-      const result = Stack3D.renderSection(sections[i], sectionRenderOptions(sections[i], enabled.length ? current : { ...current, channels: [] })), old = rendered[i]; rendered[i] = result;
+      const section = displaySection(sections[i], current.mode);
+      const result = Stack3D.renderSection(section, sectionRenderOptions(section, enabled.length ? current : { ...current, channels: [] })), old = rendered[i]; rendered[i] = result;
       renderer?.updateTextures(new Map([[sections[i].id, result.canvas]])); releaseRender(old);
       if (!hiddenSectionIds.has(sections[i].id) && result.status.code === 'UNAVAILABLE') unavailable++;
       if (i % 4 === 3) await yieldUI();
@@ -713,7 +739,8 @@
       if (msiPreviewMessage()) return null;
       const current = options(); current.commonRanges = commonRanges.get(current.mode);
       current.channels = current.channels.filter(name => current.commonRanges[name]?.nFinite > 0);
-      const result = Stack3D.renderSection(section, { ...sectionRenderOptions(section, current), previewPixelScale: previewScale(section, maxSize), roi: true });
+      const display = displaySection(section, current.mode);
+      const result = Stack3D.renderSection(display, { ...sectionRenderOptions(display, current), previewPixelScale: previewScale(display, maxSize), roi: true });
       result.canvas.width = 0; result.canvas.height = 0; return result.previewCanvas;
     }
     if (kind === 'HE_Stain') return Stack3D.renderHePreview(section, { maxSize: 2048, roi: true, roiRegions: roiSelection.regions });
@@ -734,7 +761,8 @@
     if (fixedMouseDisplay()) text.push(`外側2画素を非表示（${status.edgeHiddenPixels ?? 0}画素）`);
     if (status.code === 'UNAVAILABLE') text[0] = status.message || '表示できる値がありません。分子・表示値を確認してください。'; else if (status.message) text.push(status.message);
     if (status.unavailableChannels?.length && status.code !== 'UNAVAILABLE') text.push(`表示不可：${status.unavailableChannels.join('・')}`);
-    if (options().mode === 'normalized' && status.code === 'PROVISIONAL') text.push('保存された暫定補正を使用');
+    if (options().mode === 'normalized' && status.code === 'PROVISIONAL') text.push(
+      normalizationPreparation?.derivedSectionIds?.includes(section.id) ? '表示用に計算した暫定補正を使用' : '保存された暫定補正を使用');
     text.push(roiText);
     return off + text.join(' · ');
   }
@@ -1009,7 +1037,7 @@
   }
   function onSourceChange(change) {
     const ids = change?.projectIds || [];
-    for (const id of ids) if (rawSagittalDisplay() || sections.some(section => section.id === id)) pendingSourceIds.add(id);
+    for (const id of ids) if (marmosetSagittalSeries() || sections.some(section => section.id === id)) pendingSourceIds.add(id);
     if (!ids.length || change?.folderIds?.length) pendingFolderChange = true;
     flushSourceChanges();
   }
@@ -1120,6 +1148,7 @@
   analysisUI = Stack3DAnalysisUI.create({
     root: $('analysis-panel'), getSections: () => sections, getSeries: activeSeriesInfo, getSelected: () => selected, getOptions: options,
     getNormalizationContext: () => normalizationContext,
+    getNormalizationPreparation: () => normalizationPreparation,
     getDisplayedSectionIds: () => sections.filter((section, index) => index >= Number($('range-start').value) - 1 &&
       index <= Number($('range-end').value) - 1 && !hiddenSectionIds.has(section.id)).map(section => section.id),
     onSelect: id => { const index = sections.findIndex(section => section.id === id); if (index >= 0) selectSection(index); }, session
@@ -1152,6 +1181,8 @@
     onPersistenceFinished: () => flushSourceChanges({ preserveNotice: true })
   });
   global.Atlas3D = { get sections() { return sections; }, get selected() { return selected; }, get rendered() { return rendered; },
+    get displaySections() { return sections.map(section => displaySection(section)); },
+    get normalization() { if (!normalizationPreparation) return null; const { sections: preparedSections, ...metadata } = normalizationPreparation; return metadata; },
     get seriesId() { return activeSeries; }, get availableSeries() { return availableSeries.slice(); },
     get hiddenSectionIds() { return [...hiddenSectionIds]; },
     get analysis() { return analysisUI; },

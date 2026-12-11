@@ -119,6 +119,18 @@ async function readyGraph(page, expected = {}) {
   }, expected);
 }
 
+async function readyRenderMode(page, mode) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.waitForFunction(mode => Atlas3D.options().mode === mode &&
+    Atlas3D.rendered.length === Atlas3D.sections.length && Atlas3D.rendered.every(render => render.status.mode === mode) &&
+    !document.querySelector('#render-state').textContent.includes('更新中') &&
+    document.querySelector('#section-preview').dataset.previewKind === 'MSI', mode);
+}
+
+async function previewImage(page) {
+  return page.locator('#section-preview canvas').evaluate(canvas => canvas.toDataURL());
+}
+
 async function result(page) { return page.evaluate(() => Atlas3D.analysis.getState().result); }
 function group(result, channel, roi = 'Caudate') {
   return result.channels.find(item => item.key === channel).groups.find(item => item.roiName === roi);
@@ -163,14 +175,17 @@ async function download(h, selector = '#analysis-export-excel') {
   return XLSX.read(await fs.readFile(await item.path()), { type: 'buffer' });
 }
 
-test('sagittal corrected ROI graphs use the existing Marmoset formula while an old corrected 3D view migrates to raw', { timeout: 90000 }, async () => {
+test('sagittal 3D, previews and ROI graphs share the Marmoset correction while retaining independent raw and corrected controls', { timeout: 90000 }, async () => {
   const h = await startBrowserHarness(), page = h.page;
   try {
     await seed(h, { oldView: true }); const before = await snapshot(page);
     await page.goto(h.baseURL + '/stack3d/index.html?series=' + SAGITTAL);
     await readyScene(page); await readyGraph(page, { valueMode: 'normalized', count: 1 });
-    assert.equal(await page.locator('#value-mode').isVisible(), false);
-    assert.match(await page.locator('#value-mode-fixed').innerText(), /原値/);
+    await readyRenderMode(page, 'normalized');
+    assert.equal(await page.locator('#value-mode').isVisible(), true);
+    assert.equal(await page.locator('#value-mode').isEnabled(), true);
+    assert.equal(await page.locator('#value-mode').inputValue(), 'normalized', 'saved corrected 3D remains available');
+    assert.equal(await page.locator('#value-mode-fixed').isVisible(), false);
     assert.equal(await page.locator('#analysis-value-mode').inputValue(), 'normalized');
     assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().normalization.status), 'DERIVED');
     assert.deepEqual(await page.evaluate(() => Atlas3D.analysis.getState().normalization.derivedSectionIds.slice().sort()),
@@ -179,8 +194,28 @@ test('sagittal corrected ROI graphs use the existing Marmoset formula while an o
     assert.equal(await page.locator('input[name="channel"][value="5-HT"]').isChecked(), false);
     assert.equal(await page.locator('[data-analysis-molecule="5-HT"]').isEnabled(), true,
       'the graph can analyze a molecule that is hidden in 3D');
-    const scene = await scenePixels(page);
-    assert.equal(scene.mode, 'raw'); assert.ok(scene.sections.every(section => section.visible > 0));
+    const correctedScene = await scenePixels(page), correctedPreview = await previewImage(page);
+    assert.equal(correctedScene.mode, 'normalized'); assert.ok(correctedScene.sections.every(section => section.visible > 0));
+    assert.match(await page.locator('#section-status').innerText(), /補正/);
+    const displayValues = await page.evaluate(() => Atlas3D.displaySections.map(section => ({
+      factor: section.evaluation.profile.section.k, reference: section.evaluation.profile.section.Dref,
+      DA: section.channels.DA.normalized[26], NE: section.channels.NE.normalized[26],
+      serotonin: section.channels['5-HT'].normalized[26] })));
+    for (let index = 0; index < displayValues.length; index++) {
+      const number = index + 1, expected = displayValues[index];
+      assert.equal(expected.reference, 12);
+      assert.equal(expected.factor, 12 / (10 + number));
+      assert.ok(Math.abs(expected.DA - (number * 10 + 8) * 12 / (10 + number)) < 1e-9);
+      assert.ok(Math.abs(expected.NE - 2 * (number * 10 + 8) * 12 / (10 + number)) < 1e-9);
+      assert.ok(Math.abs(expected.serotonin - 3 * (number * 10 + 8) / (10 + number)) < 1e-9);
+    }
+    const correctedRange = await page.evaluate(() => Atlas3D.rendered[0].ranges.DA);
+    assert.equal(correctedRange.mode, 'normalized'); assert.equal(correctedRange.nFinite, 3 * 95);
+    assert.ok(Math.abs(correctedRange.max - 272 * 12 / 13) < 1e-9);
+    assert.equal(correctedRange.min, 0);
+    assert.equal(await page.evaluate(() => Atlas3D.sections.every(section =>
+      section.project.normalization == null && section.evaluation.profile == null)), true,
+    'the scene correction must not replace the source project used by save and synchronization guards');
     let current = await result(page);
     for (const channel of ['DA', 'NE', '5-HT']) assertStatistics(group(current, channel), oracle([1], channel));
     assert.equal(group(current, '5-HT').unit, '5-HT/D4-5-HT ratio');
@@ -188,7 +223,22 @@ test('sagittal corrected ROI graphs use the existing Marmoset formula while an o
     assert.equal(group(current, 'DA').status, 'PROVISIONAL');
     await page.locator('#analysis-value-mode').selectOption('raw'); await readyGraph(page, { valueMode: 'raw' });
     for (const channel of ['DA', 'NE', '5-HT']) assertStatistics(group(await result(page), channel), oracle([1], channel, false));
-    assert.deepEqual(await scenePixels(page), scene, 'graph mode must not change the raw MSI scene');
+    assert.deepEqual(await scenePixels(page), correctedScene, 'raw graph must not change a corrected MSI scene');
+    assert.equal(await previewImage(page), correctedPreview);
+    await page.locator('#analysis-value-mode').selectOption('normalized'); await readyGraph(page, { valueMode: 'normalized' });
+    const selectedGraph = await result(page);
+    await page.locator('#value-mode').selectOption('raw'); await readyRenderMode(page, 'raw');
+    const rawScene = await scenePixels(page), rawPreview = await previewImage(page);
+    assert.notDeepEqual(rawScene.sections, correctedScene.sections, '3D must render the requested numerical mode');
+    assert.notEqual(rawPreview, correctedPreview, 'the MSI preview follows the 3D value mode');
+    assert.equal(await page.evaluate(() => Atlas3D.rendered[0].ranges.DA.max), 272);
+    assert.deepEqual(await result(page), selectedGraph, 'raw 3D must not change a corrected graph');
+    await page.locator('#analysis-value-mode').selectOption('raw'); await readyGraph(page, { valueMode: 'raw' });
+    assert.deepEqual(await scenePixels(page), rawScene, 'raw values remain selectable for both surfaces');
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
+    assert.equal((await result(page)).valueMode, 'raw');
+    assert.deepEqual(await scenePixels(page), correctedScene);
+    assert.equal(await previewImage(page), correctedPreview);
     await page.locator('#analysis-value-mode').selectOption('normalized'); await readyGraph(page, { valueMode: 'normalized' });
     await page.locator('[data-analysis-mode="pooled"]').click(); await readyGraph(page, { mode: 'pooled', count: 3 });
     current = await result(page);
@@ -198,7 +248,7 @@ test('sagittal corrected ROI graphs use the existing Marmoset formula while an o
     assertStatistics(group(await result(page), 'DA'), oracle([1], 'DA'));
     assert.notEqual(group(await result(page), 'DA').statistics.mean, oracle([1], 'DA', true, 11).mean,
       'changing graph targets must not recompute the all-section D4 reference');
-    assert.deepEqual(await scenePixels(page), scene);
+    assert.deepEqual(await scenePixels(page), correctedScene);
     assert.deepEqual(await snapshot(page), before, 'no source project, normalization binding, folder or raster is written');
     const directory = path.join(__dirname, '..', 'test-artifacts'); await fs.mkdir(directory, { recursive: true });
     await page.screenshot({ path: path.join(directory, 'stack3d-sagittal-corrected-graph.png'), fullPage: true });
@@ -206,17 +256,21 @@ test('sagittal corrected ROI graphs use the existing Marmoset formula while an o
   } finally { await h.close(); }
 });
 
-test('sagittal graph controls and corrected Excel remain independent through compact mode, reload and series roundtrips', { timeout: 120000 }, async () => {
+test('sagittal 3D and graph values persist independently through compact mode, reload, series roundtrips and Excel', { timeout: 120000 }, async () => {
   const h = await startBrowserHarness(), page = h.page;
   try {
     await seed(h, { comparators: true }); const before = await snapshot(page);
     await page.goto(h.baseURL + '/stack3d/index.html?series=' + SAGITTAL);
     await readyScene(page); await readyGraph(page, { valueMode: 'normalized' });
+    assert.equal(await page.locator('#value-mode').inputValue(), 'raw', 'a new session keeps raw 3D available by default');
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
     await page.locator('#analysis-toolbar-toggle').click();
     assert.equal(await page.locator('#analysis-mini-value-mode').isVisible(), true);
     await page.locator('#analysis-mini-value-mode').selectOption('raw'); await readyGraph(page, { valueMode: 'raw' });
     assert.equal(await page.locator('#analysis-value-mode').inputValue(), 'raw');
     await page.reload(); await readyScene(page); await readyGraph(page, { valueMode: 'raw' });
+    await readyRenderMode(page, 'normalized');
+    assert.equal(await page.locator('#value-mode').inputValue(), 'normalized');
     assert.equal(await page.locator('#analysis-mini-value-mode').inputValue(), 'raw');
     await page.locator('#series-select').selectOption(CORONAL); await readyScene(page, CORONAL, 1);
     await readyGraph(page, { valueMode: 'raw' });
@@ -226,21 +280,29 @@ test('sagittal graph controls and corrected Excel remain independent through com
     assert.equal(await page.locator('#analysis-mini-value-mode').isVisible(), false);
     await page.locator('#series-select').selectOption(SAGITTAL); await readyScene(page);
     await readyGraph(page, { valueMode: 'raw' });
+    await readyRenderMode(page, 'normalized');
+    assert.equal(await page.locator('#value-mode').inputValue(), 'normalized');
     assert.equal(await page.locator('#analysis-mini-value-mode').inputValue(), 'raw');
+    const rawWorkbook = await download(h, '#analysis-mini-export-excel');
+    const rawRows = XLSX.utils.sheet_to_json(rawWorkbook.Sheets.Statistics, { defval: null });
+    const rawConditions = Object.fromEntries(XLSX.utils.sheet_to_json(rawWorkbook.Sheets.Conditions, { header: 1, defval: null }).slice(1));
+    assert.equal(rawConditions.valueMode, 'raw'); assert.equal(rawConditions.sceneValueMode, 'normalized');
+    assert.equal(rawConditions.normalizationApplied, false);
+    assert.ok(Math.abs(rawRows.find(row => row['ROI名'] === 'Caudate')['平均値'] - oracle([1], 'DA', false).mean) < 1e-9);
     await page.locator('#analysis-mini-value-mode').selectOption('normalized'); await readyGraph(page, { valueMode: 'normalized' });
     const workbook = await download(h, '#analysis-mini-export-excel');
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Statistics, { defval: null });
     const conditions = Object.fromEntries(XLSX.utils.sheet_to_json(workbook.Sheets.Conditions, { header: 1, defval: null }).slice(1));
     assert.equal(conditions.seriesId, SAGITTAL); assert.equal(conditions.valueMode, 'normalized');
-    assert.equal(conditions.channelKey, 'DA'); assert.equal(conditions.sceneValueMode, 'raw');
+    assert.equal(conditions.channelKey, 'DA'); assert.equal(conditions.sceneValueMode, 'normalized');
     assert.equal(conditions.normalizationApplied, true); assert.equal(conditions.normalizationStatus, 'DERIVED');
     assert.equal(JSON.parse(conditions.normalizationProvenance).transient, true);
     assert.ok(rows.every(row => row['値モード'] === 'normalized' && row['単位'] === 'normalized a.u.'));
     const caudate = rows.find(row => row['ROI名'] === 'Caudate');
     assert.ok(Math.abs(caudate['平均値'] - oracle([1], 'DA').mean) < 1e-9);
-    assert.equal(await page.evaluate(() => Atlas3D.options().mode), 'raw');
+    assert.equal(await page.evaluate(() => Atlas3D.options().mode), 'normalized');
     assert.deepEqual(await snapshot(page), before);
-    // A concurrent edit still blocks export; graph-only preparation must not
+    // A concurrent edit still blocks export; shared display preparation must not
     // weaken the existing source-change protection or overwrite that edit.
     const other = await h.context.newPage(); await other.goto(h.baseURL + '/__test_seed');
     await other.evaluate(async id => {
@@ -278,11 +340,24 @@ test('missing sagittal isotope and absent ROI remain explicit exclusions rather 
     assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().normalization.status), 'PARTIAL');
     assert.ok(await page.evaluate(() => Atlas3D.rendered.every(render => render.status.visiblePixels > 0)),
       'both the missing-standard and unannotated sections still render raw MSI');
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
+    const correctedScene = await scenePixels(page);
+    assert.equal(correctedScene.sections[2].visible, 0, 'missing D4 has no corrected MSI texture');
+    assert.ok(correctedScene.sections.filter((_, index) => index !== 2).every(section => section.visible > 0),
+      'ROI is not required for the corrected MSI scene');
+    assert.ok(correctedScene.sections[2].pixels.every((value, index) => index % 4 !== 3 || value === 0),
+      'raw intensities must not substitute for a missing corrected section');
+    assert.equal(await page.evaluate(() => Atlas3D.rendered[2].status.code), 'UNAVAILABLE');
+    assert.deepEqual(await page.evaluate(() => Atlas3D.rendered[0].ranges.DA.memberIds), [1, 2, 4].map(sectionId));
+    assert.equal(await page.evaluate(() => Atlas3D.displaySections[3].evaluation.profile.section.Dref), 12);
     await page.locator('#analysis-value-mode').selectOption('raw'); await readyGraph(page, { valueMode: 'raw', count: 4 });
     for (const channel of ['DA', 'NE', '5-HT']) {
       const actual = group(await result(page), channel);
       assert.equal(actual.counts.includedSections, 3); assertStatistics(actual, oracle([1, 2, 3], channel, false));
     }
+    assert.deepEqual(await scenePixels(page), correctedScene, 'raw graph remains independent of unavailable corrected 3D values');
+    await page.locator('#value-mode').selectOption('raw'); await readyRenderMode(page, 'raw');
+    assert.ok(await page.evaluate(() => Atlas3D.rendered.every(render => render.status.visiblePixels > 0)));
     assert.deepEqual(await snapshot(page), before); assert.deepEqual(h.errors, []);
   } finally { await h.close(); }
 });
@@ -293,8 +368,14 @@ test('saved sagittal references and invalidated correction profiles are preserve
     await seed(h, { saved: true, invalidated: 3 }); const before = await snapshot(page);
     await page.goto(h.baseURL + '/stack3d/index.html?series=' + SAGITTAL);
     await readyScene(page); await readyGraph(page, { valueMode: 'normalized' });
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
     assertStatistics(group(await result(page), 'DA'), oracle([1], 'DA', true, 11));
     assert.deepEqual(await page.evaluate(() => Atlas3D.analysis.getState().normalization.derivedSectionIds), []);
+    assert.equal(await page.evaluate(() => Atlas3D.displaySections[0].evaluation.profile.section.Dref), 11);
+    assert.ok(Math.abs(await page.evaluate(() => Atlas3D.displaySections[1].channels.DA.normalized[26]) - 28 * 11 / 12) < 1e-9);
+    assert.equal(await page.evaluate(() => Atlas3D.rendered[2].status.code), 'UNAVAILABLE');
+    assert.equal(await page.evaluate(() => Atlas3D.rendered[2].status.visiblePixels), 0);
+    assert.ok(await page.evaluate(() => Atlas3D.rendered.slice(0, 2).every(render => render.status.visiblePixels > 0)));
     await page.locator('[data-analysis-mode="pooled"]').click(); await readyGraph(page, { mode: 'pooled', count: 3 });
     const current = await result(page);
     for (const channel of ['DA', 'NE', '5-HT']) {
@@ -303,18 +384,20 @@ test('saved sagittal references and invalidated correction profiles are preserve
       assert.ok(actual.exclusions.some(item => item.sectionId === sectionId(3) && item.reasonCodes.includes('NORMALIZATION_PROFILE_STALE')),
         'a saved invalidated profile must not be replaced with a new transient correction');
     }
+    await page.locator('#value-mode').selectOption('raw'); await readyRenderMode(page, 'raw');
     assert.equal(await page.evaluate(() => Atlas3D.options().mode), 'raw');
     assert.ok(await page.evaluate(() => Atlas3D.rendered.every(render => render.status.visiblePixels > 0)));
     assert.deepEqual(await snapshot(page), before); assert.deepEqual(h.errors, []);
   } finally { await h.close(); }
 });
 
-test('adding an unloaded sagittal group member marks graph results stale until the complete reference is reloaded', { timeout: 90000 }, async () => {
+test('adding an unloaded sagittal group member marks corrected 3D and graph results stale until the complete reference is reloaded', { timeout: 90000 }, async () => {
   const h = await startBrowserHarness(), page = h.page;
   try {
     await seed(h);
     await page.goto(h.baseURL + '/stack3d/index.html?series=' + SAGITTAL);
     await readyScene(page); await readyGraph(page, { valueMode: 'normalized', count: 1 });
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
     const originalResult = await result(page), originalScene = await scenePixels(page);
     assertStatistics(group(originalResult, 'DA'), oracle([1], 'DA'));
     assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().normalization.provenance.groups[0].Dref), 12);
@@ -330,15 +413,65 @@ test('adding an unloaded sagittal group member marks graph results stale until t
     assert.equal(await page.locator('#analysis-export-excel').isDisabled(), true);
     assert.equal(await page.evaluate(() => Atlas3D.analysis.exportGraphExcel()), false);
     assert.deepEqual(await result(page), originalResult, 'new membership must not silently replace the loaded graph values');
-    assert.deepEqual(await scenePixels(page), originalScene, 'the loaded raw scene remains unchanged before reload');
+    assert.deepEqual(await scenePixels(page), originalScene, 'the loaded corrected scene remains unchanged before reload');
     assert.equal(await page.evaluate(() => Atlas3D.sections.length), 3);
     assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().normalization.provenance.groups[0].Dref), 12);
     await page.locator('#reload').click(); await readyScene(page, SAGITTAL, 4);
     await readyGraph(page, { valueMode: 'normalized', count: 1 });
+    // A changed loaded set may reset scene preferences, so explicitly choose
+    // the corrected scene to verify its new full-folder reference as well.
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
     assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().stale), false);
     assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().normalization.provenance.groups[0].Dref), 11.5);
     assertStatistics(group(await result(page), 'DA'), oracle([1], 'DA', true, 11.5));
-    assert.equal(await page.evaluate(() => Atlas3D.options().mode), 'raw');
+    assert.equal(await page.evaluate(() => Atlas3D.options().mode), 'normalized');
+    assert.equal(await page.evaluate(() => Atlas3D.displaySections[0].evaluation.profile.section.Dref), 11.5);
+    assert.ok(Math.abs(await page.evaluate(() => Atlas3D.displaySections[0].channels.DA.normalized[26]) - 18 * 11.5 / 11) < 1e-9);
+    assert.deepEqual(h.errors, []);
+  } finally { await h.close(); }
+});
+
+test('saving a pose from corrected sagittal 3D preserves raw source data and never persists the display correction', { timeout: 90000 }, async () => {
+  const h = await startBrowserHarness(), page = h.page;
+  try {
+    await seed(h); const before = await snapshot(page);
+    await page.goto(h.baseURL + '/stack3d/index.html?series=' + SAGITTAL);
+    await readyScene(page); await readyGraph(page, { valueMode: 'normalized' });
+    await page.locator('#value-mode').selectOption('normalized'); await readyRenderMode(page, 'normalized');
+    const graphBefore = await result(page);
+    const correctionBefore = await page.evaluate(() => ({
+      reference: Atlas3D.displaySections[0].evaluation.profile.section.Dref,
+      values: Array.from(Atlas3D.displaySections[0].channels.DA.normalized)
+    }));
+    await page.locator('#placement-details').evaluate(details => { details.open = true; });
+    await page.locator('#offset-x').fill('123'); await page.locator('#offset-x').dispatchEvent('change');
+    await page.locator('#offset-y').fill('-250'); await page.locator('#offset-y').dispatchEvent('change');
+    await page.locator('#rotation').fill('12'); await page.locator('#rotation').dispatchEvent('change');
+    await page.waitForFunction(() => Atlas3D.sections[0].offsetXUm === 123 && Atlas3D.sections[0].offsetYUm === -250 &&
+      Atlas3D.sections[0].rotationDeg === 12 && Atlas3D.displaySections[0].offsetXUm === 123 &&
+      Atlas3D.displaySections[0].offsetYUm === -250 && Atlas3D.displaySections[0].rotationDeg === 12);
+    await page.locator('#save-placement').click();
+    await page.waitForFunction(async id => {
+      const project = await ProjectStorage.getProject(id);
+      return project.stack3d?.offsetXUm === 123 && project.stack3d?.offsetYUm === -250 && project.stack3d?.rotationDeg === 12;
+    }, sectionId(1));
+    await page.waitForFunction(() => document.querySelector('#placement-status').textContent.includes('このブラウザーに配置を保存'));
+    assert.equal(await page.evaluate(() => Atlas3D.analysis.getState().stale), false);
+    assert.equal(await page.locator('#analysis-export-excel').isDisabled(), false);
+    assert.deepEqual(await result(page), graphBefore, 'a pose save must not recompute the scientific graph');
+    assert.deepEqual(await page.evaluate(() => ({
+      reference: Atlas3D.displaySections[0].evaluation.profile.section.Dref,
+      values: Array.from(Atlas3D.displaySections[0].channels.DA.normalized)
+    })), correctionBefore);
+    const after = await snapshot(page), saved = after.projects.find(project => project.id === sectionId(1));
+    assert.equal(saved.normalization ?? null, null); assert.equal(saved.normalizationBinding ?? null, null);
+    assert.deepEqual(saved.stack3d, { schemaVersion: 1, offsetXUm: 123, offsetYUm: -250, rotationDeg: 12 });
+    const stable = project => {
+      const copy = structuredClone(project); delete copy.updatedAt; delete copy.stack3d; return copy;
+    };
+    assert.deepEqual(after.projects.map(stable), before.projects.map(stable));
+    assert.deepEqual(after.rasters, before.rasters); assert.deepEqual(after.folders, before.folders);
+    assert.equal(await page.evaluate(() => Atlas3D.options().mode), 'normalized');
     assert.deepEqual(h.errors, []);
   } finally { await h.close(); }
 });

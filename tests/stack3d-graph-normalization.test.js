@@ -60,7 +60,7 @@ test('sagittal graph uses the existing folder correction with fixed full-group r
   const c = app(), f = fixture(c), source = f.load(), before = JSON.stringify(f.projects);
   const rawBefore = f.entries.map(entry => Object.fromEntries(Object.entries(entry.rasters).map(([key, raster]) => [key, bits(raster.values)])));
   const prepared = prepare(c, f, source);
-  assert.equal(prepared.status, 'DERIVED'); assert.equal(prepared.provenance.source, 'analysis-only');
+  assert.equal(prepared.status, 'DERIVED'); assert.equal(prepared.provenance.source, 'session-only');
   assert.equal(prepared.provenance.transient, true);
   assert.deepEqual(plain(prepared.derivedSectionIds), ['s1', 's2', 's3']);
   assert.deepEqual(plain(prepared.provenance.groups[0].folderPath), ['Marmoset', 'Sagittal']);
@@ -209,4 +209,57 @@ test('coronal and mouse series are not changed by the sagittal preparation helpe
     assert.equal(result.status, 'NOT_APPLICABLE'); assert.equal(result.derivedSectionIds.length, 0);
     assert.equal(result.sections[0].evaluation.profile, null); assert.equal(result.sections[0].channels.DA.normalized, null);
   }
+});
+
+test('shared correction prepares 3D display windows from the same corrected values used by ROI graphs', async () => {
+  const c = app(), f = fixture(c, [[10, 10], [20, 20], null]);
+  c.DisplayRange.setManual(f.projects[0], 'da', 'raw', 0, 100);
+  c.DisplayRange.setManual(f.projects[0], 'da', 'normalized', 0, 50);
+  c.DisplayRange.setStrategy(f.projects[1], 'da', 'normalized', 'common');
+  const before = JSON.stringify(f.projects), source = f.load(), prepared = prepare(c, f, source);
+  const views = source.map((section, index) => c.Stack3DGraphNormalization.viewSection(section, prepared.sections[index]));
+  const first = views[0].channels.DA;
+  assert.equal(first.normalized, prepared.sections[0].evaluation.channels.da.values, '3D and graphs share one numerical array');
+  assert.equal(first.ranges.normalized.source, 'manual');
+  assert.equal(first.ranges.normalized.min, 0); assert.equal(first.ranges.normalized.max, 50);
+  assert.equal(first.ranges.normalized.nFinite, 2);
+  assert.deepEqual(plain(first.ranges.raw), plain(source[0].channels.DA.ranges.raw));
+  assert.equal(views[1].channels.DA.ranges.normalized.strategy, 'individual', 'a section window does not borrow a folder common window');
+  assert.equal(views[1].channels.DA.ranges.normalized.actualMax, 15);
+  assert.equal(views[2].channels.DA.normalized, null);
+  assert.equal(views[2].channels.DA.ranges.normalized, undefined);
+  const corrected = c.Stack3D.computeCommonRanges(views, 'normalized');
+  const raw = c.Stack3D.computeCommonRanges(views, 'raw');
+  assert.equal(corrected.DA.nFinite, 4); assert.equal(corrected.DA.actualMin, 7.5); assert.equal(corrected.DA.actualMax, 30);
+  assert.deepEqual(plain(corrected.DA.memberIds), ['s1', 's2']);
+  assert.deepEqual(plain(corrected.DA.normalizationGroups), [prepared.provenance.groups[0].groupId]);
+  assert.deepEqual(plain(raw), plain(c.Stack3D.computeCommonRanges(source, 'raw')));
+  assert.equal(prepared.provenance.groups[0].Dref, 15);
+  c.Stack3D.computeCommonRanges(views.slice(0, 1), 'normalized');
+  assert.equal(prepared.provenance.groups[0].Dref, 15, 'display visibility must not change the correction reference');
+  const analyzed = await c.Stack3DAnalysis.analyze(prepared.sections, request(prepared.sections));
+  assert.equal(analyzed.channels[0].groups[0].statistics.mean, 16.875);
+  assert.equal(JSON.stringify(f.projects), before);
+  assert.equal(source[0].channels.DA.normalized, null);
+});
+
+test('render views follow live poses while keeping temporary correction away from source and save metadata', () => {
+  const c = app(), f = fixture(c), source = f.load(), prepared = prepare(c, f, source);
+  const section = source[0], scientific = prepared.sections[0], originalProject = section.project;
+  section.offsetXUm = 123; section.offsetYUm = -456; section.rotationDeg = 17; section.zIndex = 9;
+  const view = c.Stack3DGraphNormalization.viewSection(section, scientific);
+  assert.equal(view.offsetXUm, 123); assert.equal(view.offsetYUm, -456); assert.equal(view.rotationDeg, 17); assert.equal(view.zIndex, 9);
+  assert.equal(view.project, scientific.project); assert.equal(view.evaluation, scientific.evaluation);
+  assert.equal(view.channels, scientific.channels); assert.equal(view.scope, scientific.scope);
+  assert.equal(view._images, section._images); assert.equal(view.rasters, section.rasters);
+  assert.equal(view.sourceRevision, section.sourceRevision); assert.equal(view.sourceFingerprint, section.sourceFingerprint);
+  assert.equal(section.project, originalProject); assert.equal(section.project.normalization, undefined);
+  assert.equal(section.project.normalizationBinding, undefined); assert.equal(section.evaluation.profile, null);
+  assert.equal(scientific.offsetXUm, 0, 'pose changes do not mutate the scientific snapshot');
+  assert.equal(c.Stack3DGraphNormalization.viewSection(section, null), section);
+  assert.throws(() => c.Stack3DGraphNormalization.viewSection(section, prepared.sections[1]), /一致しません/);
+  assert.throws(() => c.Stack3DGraphNormalization.viewSection({ ...section, rasters: { ...section.rasters } }, scientific), /一致しません/);
+  c.Stack3D.releaseSection(section);
+  assert.equal(c.Stack3DGraphNormalization.viewSection(section, scientific), section);
+  assert.equal(c.Stack3D.computeCommonRanges([section], 'normalized').DA.nFinite, 0, 'released sources cannot be revived through prepared data');
 });
