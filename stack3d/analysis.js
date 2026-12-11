@@ -149,7 +149,7 @@
       if (!isSagittal() || state.loading || currentOptions().valueMode !== 'normalized') return '';
       const prepared = normalizationPreparation;
       const description = prepared?.provenance?.transient
-        ? '図の暫定補正：5-HT＝画素ごとの5-HT/D4、DA・NE＝原値×（グループ基準D4/切片D4中央値）。参照は読込時に固定します。濃度ではありません。'
+        ? '暫定補正：5-HT＝画素ごとの5-HT/D4、DA・NE＝原値×（グループ基準D4/切片D4中央値）。3Dと同じ参照・係数を読込時に固定します。濃度ではありません。'
         : prepared?.savedSectionIds?.length ? '保存済みの補正設定を使用します。'
         : '利用できる補正設定がありません。';
       return [description, ...(prepared?.notes || [])].join(' ');
@@ -341,7 +341,7 @@
       $('analysis-pooling-note').textContent = state.mode === 'pooled' ? '全有効画素を統合（画素数による重み）' : state.mode === 'by-section' ? '同じ領域を切片ごとに比較' : '選択中の切片にある領域を比較';
       $('analysis-sample-scope').hidden = !isMouse() && !isSagittal();
       $('analysis-sample-scope').textContent = isSagittal()
-        ? '3Dは原値で表示します。図の分子・表示値・ROIは、このパネルで独立して選べます。'
+        ? '3Dと図は、それぞれ原値・補正値を選べます。図の分子・表示値・ROIは、このパネルで独立して選べます。'
         : `ROI内の有効画素を集計します。切片・領域は「集計条件を変更」で選択できます。3Dの領域表示・閾値・分子のチェックとは独立しています。${options.getOptions()?.outerEdgeWidth === 2 ? 'ROI内なら3Dで非表示にした外側2画素も集計に含みます。' : ''}`;
       const correctionNote = normalizationNote();
       $('analysis-normalization-note').textContent = correctionNote; $('analysis-normalization-note').hidden = !correctionNote;
@@ -593,18 +593,32 @@
       beginLoad() { cancel(); syncSeries(); initialized = false; state.loading = true; sections = []; normalizationPreparation = null; buildMolecules(); core.clearCache(); failure = ''; stale = false; staleIds.clear(); clearResults('切片を読み込んでいます…'); root.setAttribute('aria-busy', 'true'); updateControls(); },
       setSections() {
         cancel();
-        syncSeries(options.getSections() || []);
+        const loaded = options.getSections() || [];
+        syncSeries(loaded);
         // Placement saves can replace the live project object with a newer ROI.
         // Keep the loaded geometry/profile metadata paired with its loaded rasters.
-        sections = (options.getSections() || []).map(section => ({ ...section,
+        const snapshot = section => ({ ...section,
           project: typeof global.structuredClone === 'function' ? global.structuredClone(section.project) : JSON.parse(JSON.stringify(section.project)),
-          channels: { ...section.channels } }));
+          channels: { ...section.channels } });
+        sections = loaded.map(snapshot);
         normalizationPreparation = null;
         if (isSagittal()) {
           try {
-            if (!global.Stack3DGraphNormalization?.prepare) throw new Error('図の補正計算機能を読み込めませんでした。再読込してください。');
-            const prepared = global.Stack3DGraphNormalization.prepare(sections, { ...(options.getNormalizationContext?.() || {}), series });
-            sections = prepared.sections;
+            // The app prepares one full-folder snapshot for 3D and graphs.
+            // A provided callback must never fall back to a second calculation,
+            // including while a failed preparation is being reported.
+            let prepared;
+            if (typeof options.getNormalizationPreparation === 'function') {
+              prepared = options.getNormalizationPreparation();
+            } else {
+              if (!global.Stack3DGraphNormalization?.prepare) throw new Error('補正計算機能を読み込めませんでした。再読込してください。');
+              prepared = global.Stack3DGraphNormalization.prepare(sections, { ...(options.getNormalizationContext?.() || {}), series });
+            }
+            if (!Array.isArray(prepared?.sections) || prepared.sections.length !== loaded.length ||
+                prepared.sections.some((section, index) => section.id !== loaded[index].id)) {
+              throw new Error('3Dと図の補正データが一致しません。再読込してください。');
+            }
+            sections = prepared.sections.map(snapshot);
             // Keep only lightweight calculation metadata in the public UI state
             // and export conditions; rasters remain in the analysis snapshot.
             const { sections: preparedSections, ...metadata } = prepared;
