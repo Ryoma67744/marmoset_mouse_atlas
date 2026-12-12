@@ -232,6 +232,50 @@ test('storeZip composes nested Blobs with chunked CRC, UTF-8 names, path checks 
   await assert.rejects(writer.storeZip(paths, { signal: controller.signal, onProgress: () => controller.abort() }), { name: 'AbortError' });
 });
 
+test('stored imports list files without loading the ZIP and verify only the requested image', async () => {
+  const reader = api();
+  const archive = await reader.storeZip([
+    { name: 'manifest.json', blob: new Blob(['{"v":1}']) },
+    { name: 'images/', blob: new Blob() },
+    { name: 'images/緑.tif', blob: new Blob(['green']) },
+    { name: 'images/red.tif', blob: new Blob(['red image']) },
+  ]);
+  const bytes = Buffer.from(await archive.arrayBuffer());
+  const marker = bytes.indexOf('red image');
+  assert.ok(marker > 0);
+  bytes[marker] ^= 1;
+  const damaged = new Blob([bytes]);
+  damaged.arrayBuffer = () => { throw new Error('must not read whole ZIP'); };
+  const zip = await reader.openStoredZip(damaged);
+  assert.deepEqual(Array.from(zip.names), ['manifest.json', 'images/緑.tif', 'images/red.tif']);
+  const green = await zip.get('images/緑.tif');
+  assert.ok(green instanceof Blob);
+  assert.equal(await green.text(), 'green');
+  assert.equal(await (await zip.get('manifest.json')).text(), '{"v":1}');
+  await assert.rejects(zip.get('images/red.tif'), /CRC/);
+  await assert.rejects(zip.get('images/missing.tif'), /見つかりません/);
+  await assert.rejects(zip.get('../file'), /パス/);
+  await assert.rejects(zip.get(''), /パス/);
+});
+
+test('stored imports reject DEFLATE, unsafe filenames, duplicates, empty or truncated archives and aborts', async () => {
+  const reader = api(), input = new JSZip();
+  await assert.rejects(reader.openStoredZip(await zipBlob(input)), /ファイルがありません/);
+  input.file('red.tif', 'image');
+  await assert.rejects(reader.openStoredZip(await zipBlob(input, { compression: 'DEFLATE' })), /圧縮形式/);
+  const good = await zipBlob(input);
+  await assert.rejects(reader.openStoredZip(good.slice(0, -1)), /ZIP/);
+  const controller = new AbortController();
+  const zip = await reader.openStoredZip(good, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(zip.get('red.tif'), { name: 'AbortError' });
+  input.file('../escape', 'x', { createFolders: false });
+  await assert.rejects(reader.openStoredZip(await zipBlob(input)), /パス/);
+  input.remove('../escape');
+  input.file('RED.TIF', 'other');
+  await assert.rejects(reader.openStoredZip(await zipBlob(input)), /重複/);
+});
+
 test('workspace rejects ZIP encryption flags and symbolic links', async () => {
   const blob = await archive(), bytes = Buffer.from(await blob.arrayBuffer());
   const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
