@@ -24,7 +24,7 @@ async function fixture({ count = 3, conflicts = [], missingRaw = [], missingImag
       contentType: 'application/javascript', body: 'window.CLOUD_CONFIG = {};',
     }));
     const source = await fs.readFile(path.join(__dirname, '../lib/cloud.js'), 'utf8');
-    await h.context.route(h.baseURL + '/lib/cloud.js', route => route.fulfill({
+    await h.context.route(url => url.origin === h.baseURL && url.pathname === '/lib/cloud.js', route => route.fulfill({
       contentType: 'application/javascript', body: source + `
       (() => {
         const rows = () => JSON.parse(localStorage.getItem('restore-test-remote') || '{}');
