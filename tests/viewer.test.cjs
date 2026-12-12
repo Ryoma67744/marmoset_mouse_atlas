@@ -349,7 +349,7 @@ test('Viewer checks newer cloud settings at load and preserves a draft started d
     }, id);
     await context.addInitScript(row => { window.__viewerRemoteRow = row; }, setup.row);
     const cloudScript = require('node:fs').readFileSync(require('node:path').join(__dirname, '../lib/cloud.js'), 'utf8');
-    await context.route('**/lib/cloud.js', route => route.fulfill({status:200,contentType:'application/javascript',body:cloudScript + `
+    await context.route(url => url.origin === baseURL && url.pathname === '/lib/cloud.js', route => route.fulfill({status:200,contentType:'application/javascript',body:cloudScript + `
       Cloud.configured = () => true; Cloud.signedIn = () => true;
       Cloud.getProject = async () => {
         if (window.__pauseRemote) {
