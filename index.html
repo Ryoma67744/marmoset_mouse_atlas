@@ -191,7 +191,7 @@
                     </div>
                 </div>
                 <p id="offline-mode-label" class="hidden text-xs text-blue-800 mb-2">オフライン版：変更はこのブラウザに保存されます。別のPCへ持ち出す前に、更新後の一式を保存してください。</p>
-                <p class="text-xs text-gray-500 mb-3">アプリ付き出力には保存済みの全データ・ROI・画像・空フォルダを含みます。未保存の編集は先に保存してください。元のimzML／ibdは含まれません。初版はWindows x64向け、アプリ込みの非圧縮合計512 MiBまでです。</p>
+                <p class="text-xs text-gray-500 mb-3">アプリ付き出力には保存済みの全データ・ROI・画像・空フォルダを含みます。未保存の編集は先に保存してください。元のimzML／ibdは含まれません。Windows x64向け。アプリ込みの非圧縮合計は3 GiBまで、個別の画像・強度ファイルは256 MiBまでです。</p>
                 <div id="offline-panel" class="hidden mb-4 rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
                     <div class="flex items-start justify-between gap-3">
                         <p id="offline-status" class="text-xs whitespace-pre-wrap" role="status" aria-live="polite"></p>
@@ -235,12 +235,12 @@
         </footer>
     </div>
 
-    <script src="lib/version.js?v=2.54.0"></script>
+    <script src="lib/version.js?v=2.55.0"></script>
     <script src="lib/offline-config.js"></script>
-    <script src="lib/storage.js?v=2.54.0"></script>
-    <script src="lib/offline-workspace.js"></script>
+    <script src="lib/storage.js?v=2.55.0"></script>
+    <script src="lib/offline-workspace.js?v=2.55.0"></script>
     <script src="lib/offline-prepare.js"></script>
-    <script src="lib/offline-ui.js"></script>
+    <script src="lib/offline-ui.js?v=2.55.0"></script>
     <script src="lib/series-import.js"></script>
     <script src="lib/otsu.js"></script>
     <script src="lib/align.js"></script>
@@ -251,7 +251,7 @@
     <script src="lib/normalization-ui.js"></script>
     <script src="lib/ingest.js"></script>
     <script src="lib/imzml.js"></script>
-    <script src="lib/zipio.js?v=2.54.0"></script>
+    <script src="lib/zipio.js?v=2.55.0"></script>
     <script src="lib/excelio.js"></script>
     <script src="lib/cloud-config.js"></script>
     <script src="lib/cloud.js"></script>
@@ -261,7 +261,7 @@
     <script src="lib/section-edge-mask.js"></script>
     <script src="lib/stack3d-high-value-mask.js?v=2.44.0"></script>
     <script src="lib/stack3d.js?v=2.51.0"></script>
-    <script src="lib/section-gallery-data.js?v=2.54.0"></script>
+    <script src="lib/section-gallery-data.js?v=2.55.0"></script>
     <script src="lib/section-gallery.js?v=2.37.1"></script>
     <script>
     (function () {
@@ -2391,7 +2391,8 @@
             a.download = filename;
             document.body.appendChild(a);
             a.click();
-            setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), blob.size >= 256 * 1024 * 1024 ? 60000 : 1000);
         }
 
         // ---- 全登録データの一括出力 (Excel / 復元用 ZIP) --------------------
@@ -2609,7 +2610,8 @@
 
             try {
                 if (typeof window.JSZip !== 'function' || !window.ZipIO ||
-                    typeof ZipIO.exportProject !== 'function') {
+                    typeof ZipIO.exportProject !== 'function' ||
+                    (restore && typeof window.OfflineWorkspace?.storeZip !== 'function')) {
                     throw new Error('ZIP 出力モジュールを読み込めませんでした。ページを再読み込みしてください。');
                 }
                 if (!restore && (!window.ExcelIO || typeof ExcelIO.buildProjectXlsx !== 'function' ||
@@ -2644,7 +2646,7 @@
                 const proceed = confirm(
                     `すべてのフォルダにある ${projects.length} 件を一括出力します。\n\n` +
                     (restore ?
-                    '・1 件につき 1 つの復元用 ZIP を作成し、まとめてダウンロードします。\n' +
+                    '・1 件につき 1 つの復元用 ZIP を作成し、まとめてダウンロードします（合計上限 3 GiB）。\n' +
                     '・MSI 生強度 CSV、登録画像 (HE・Atlas・免疫染色)、ROI、位置合わせ、補正・表示設定を含みます。\n' +
                     '・取得できないデータや編集が競合するデータはスキップし、成功分を自動ダウンロードします。\n' +
                     '・登録済みの生値や画像が欠けているデータもスキップし、対象と理由を _Restore_Export_Index.json に記録します。\n' +
@@ -2663,7 +2665,13 @@
                     return;
                 }
 
-                const zip = new JSZip();
+                // 画像入りの個別 ZIP を全件 ArrayBuffer に展開せず、Blob のまままとめる。
+                const restoreFiles = [];
+                const excelZip = restore ? null : new JSZip();
+                function addFile(name, data) {
+                    if (restore) restoreFiles.push({ name, blob: data instanceof Blob ? data : new Blob([data]) });
+                    else excelZip.file(name, data, { binary: true, compression: 'STORE' });
+                }
                 const records = [];
                 const usedNames = new Set();
                 const exportedAt = archiveDate.toISOString();
@@ -2705,7 +2713,7 @@
                             const name = ZipIO.safeName(project.displayName || project.id).slice(0, 100);
                             const archivePath = 'datasets/' + String(i + 1).padStart(4, '0') + '_' + name + '.zip';
                             const projectBlob = await ZipIO.exportProject(project, { storage: ProjectStorage }, { strict: true });
-                            zip.file(archivePath, await projectBlob.arrayBuffer(), { binary: true, compression: 'STORE' });
+                            addFile(archivePath, projectBlob);
                             records.push(Object.assign(base, { status: 'success', archivePath }));
                         } else {
                             const workbookName = ExcelIO.makeUniqueWorkbookName(project, i + 1, usedNames);
@@ -2717,7 +2725,7 @@
                             });
                             const warnings = Array.isArray(result.warnings) ? result.warnings.map(String) :
                                 (result.warnings ? [String(result.warnings)] : []);
-                            zip.file(workbookPath, result.bytes, { binary: true, compression: 'STORE' });
+                            addFile(workbookPath, result.bytes);
                             records.push(Object.assign(base, {
                                 status: warnings.length ? 'warning' : 'success',
                                 workbookPath: workbookPath,
@@ -2805,7 +2813,7 @@
                         cancelRequested ? 'キャンセル要求時点で全対象を処理済みです。確認後に出力しました。' : '',
                 };
                 if (restore) {
-                    zip.file(indexFilename, JSON.stringify(Object.assign({
+                    addFile(indexFilename, JSON.stringify(Object.assign({
                         format: 'marmoset-atlas-restore-batch-index', version: 1,
                         records: records.map(record => ({
                             sequence: record.sequence, projectId: record.projectId,
@@ -2814,7 +2822,7 @@
                             moleculeNames: record.moleculeNames, error: record.error || '',
                         })),
                     }, exportMetadata), null, 2));
-                    zip.file('README.txt',
+                    addFile('README.txt',
                         '復元用 ZIP 一括出力\n\n' +
                         `成功 ${successCount} 件 / 未出力 ${errorCount} 件\n\n` +
                         '復元手順:\n1. この外側の ZIP を展開します。\n' +
@@ -2826,19 +2834,19 @@
                         'データごとの出力結果と未出力の理由は _Restore_Export_Index.json を確認してください。\n');
                 } else {
                     const indexResult = await ExcelIO.buildIndexXlsx(records, exportMetadata);
-                    zip.file(indexFilename, indexResult.bytes,
-                        { binary: true, compression: 'STORE' });
+                    addFile(indexFilename, indexResult.bytes);
                 }
 
                 setExcelBatchUi('1 つの ZIP にまとめています…', 0.9, {});
-                const blob = await zip.generateAsync({
-                    type: 'blob',
-                    compression: 'STORE',
-                    streamFiles: true,
-                }, meta => {
-                    setExcelBatchUi(`1 つの ZIP にまとめています… ${Math.round(meta.percent)}%`,
-                        0.9 + (meta.percent / 100) * 0.1, {});
-                });
+                const packingProgress = percent =>
+                    setExcelBatchUi(`1 つの ZIP にまとめています… ${Math.round(percent)}%`,
+                        0.9 + (percent / 100) * 0.1, {});
+                const blob = restore
+                    ? await OfflineWorkspace.storeZip(restoreFiles, {
+                        onProgress: ({ completed, total }) => packingProgress(100 * completed / total),
+                    })
+                    : await excelZip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true },
+                        meta => packingProgress(meta.percent));
                 const filename = plannedFilename;
                 downloadBlob(blob, filename);
                 setExcelBatchUi(

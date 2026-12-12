@@ -2,6 +2,7 @@
 // Local, read-only launcher. No npm installation or Internet connection is needed.
 const http = require('node:http');
 const fs = require('node:fs/promises');
+const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
@@ -26,13 +27,15 @@ async function loadPackage(root) {
   if (manifest.files.includes('app/data/workspace.zip')) throw new Error('Workspace data must not be part of the app template.');
   const files = new Set(manifest.files);
   const instance = sha256(realRoot + '\n' + config.workspaceId);
-  async function read(relative) {
+  async function resolveFile(relative) {
     if (!safeRelative(relative)) throw new Error('Invalid path.');
     const filename = await fs.realpath(path.join(realRoot, ...relative.split('/')));
     if (!filename.startsWith(realRoot + path.sep)) throw new Error('Path outside package.');
-    return fs.readFile(filename);
+    return filename;
   }
-  return { root: realRoot, config, files, instance, read };
+  const read = async relative => fs.readFile(await resolveFile(relative));
+  const openWorkspace = async () => fs.open(await resolveFile('app/data/workspace.zip'), 'r');
+  return { root: realRoot, config, files, instance, read, openWorkspace };
 }
 function createServer(pkg) {
   return http.createServer(async (request, response) => {
@@ -66,11 +69,29 @@ function createServer(pkg) {
         relative = 'app/' + (pathname === '/' ? 'index.html' : pathname.slice(1));
         if (!pkg.files.has(relative) && relative !== 'app/data/workspace.zip') throw new Error('Not allowed.');
       }
+      if (relative === 'app/data/workspace.zip') {
+        // A workspace may exceed the single-read limit. Use the same open
+        // handle for the declared size and the bounded, backpressured body.
+        const file = await pkg.openWorkspace();
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile()) throw new Error('Invalid workspace.');
+          response.setHeader('Content-Type', MIME['.zip']);
+          response.setHeader('Content-Length', stat.size);
+          if (request.method === 'HEAD' || !stat.size) response.end();
+          else await pipeline(file.createReadStream({ end: stat.size - 1, autoClose: false }), response);
+        } finally { await file.close(); }
+        return;
+      }
       const data = await pkg.read(relative);
       response.setHeader('Content-Type', MIME[path.extname(relative).toLowerCase()] || 'application/octet-stream');
       response.setHeader('Content-Length', data.length);
       response.end(request.method === 'HEAD' ? undefined : data);
-    } catch (_) { response.writeHead(404); response.end('Not found'); }
+    } catch (_) {
+      if (response.destroyed || response.headersSent) { response.destroy(); return; }
+      response.removeHeader('Content-Length');
+      response.writeHead(404); response.end('Not found');
+    }
   });
 }
 function listen(server, port) {
