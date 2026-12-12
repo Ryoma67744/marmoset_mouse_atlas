@@ -103,3 +103,114 @@ test('a missing immunostain cannot silently become an identically named HE image
   blobs.delete('b');
   await assert.rejects(c.ZipIO.exportProject(project, { storage }), /SCAN.TIF.*原本/);
 });
+
+function analysis() {
+  const sha256 = require('node:crypto').createHash('sha256').update('original:c').digest('hex');
+  return { version: 1, rois: [{ id: 'roi-1', name: '黒質', points: [[3.25, 4], [15, 7], [9, 18.5]],
+    source: { sha256, width: 32, height: 24 } }] };
+}
+
+test('native IF ROI follows its original fingerprint across label, order and blob ID changes without MSI linkage', async () => {
+  const { c, project, storage } = fixture();
+  project.roi = { roi_items: { m: [{ poly_msi: [[0, 0], [1, 0], [1, 1]] }] } };
+  const before = await c.ZipIO.exportProject(project, { storage });
+  const beforeZip = await JSZip.loadAsync(await before.arrayBuffer());
+  const legacy = (await c.ZipIO.importZip(await before.arrayBuffer(), { storage })).project;
+  assert.equal(Object.hasOwn(legacy, 'immunoAnalysis'), false);
+  assert.equal(Object.hasOwn(c.Cloud.stateOf(legacy), 'immunoAnalysis'), false);
+  project.immunoAnalysis = analysis();
+  c.ImmunoImages.rename(project, 'IMMUNO_c', '核染色');
+  c.ImmunoImages.move(project, 'IMMUNO_c', -1);
+  const archive = await c.ZipIO.exportProject(project, { storage }, { strict: true });
+  const zip = await JSZip.loadAsync(await archive.arrayBuffer());
+  assert.equal(await zip.file('Data/section.csv').async('string'), await beforeZip.file('Data/section.csv').async('string'));
+  const { project: restored } = await c.ZipIO.importZip(await archive.arrayBuffer(), { storage });
+  assert.notEqual(restored.images.IMMUNO_c.blobId, project.images.IMMUNO_c.blobId);
+  assert.equal(restored.images.IMMUNO_c.label, '核染色');
+  assert.equal(restored.images.IMMUNO_c.order, 0);
+  assert.deepEqual(structuredClone(restored.immunoAnalysis), analysis());
+  assert.deepEqual(structuredClone(restored.roi), project.roi);
+  assert.deepEqual(structuredClone(restored.world_coords), {});
+  assert.equal(Object.hasOwn(c.Cloud.metaOf(project), 'immunoAnalysis'), false);
+});
+
+test('the latest cloud state supersedes IF geometry embedded in older bundles, including deletion', async () => {
+  const { c, project, storage } = fixture();
+  project.immunoAnalysis = analysis();
+  const bytes = await (await c.ZipIO.exportProject(project, { storage })).arrayBuffer();
+  for (const state of [{ immunoAnalysis: { version: 1, rois: [] } }, {}]) {
+    const { project: restored } = await c.ZipIO.importZip(bytes, { storage, state,
+      cloudMetadata: { cloudUpdatedAt: 'newer' } });
+    assert.equal(Object.hasOwn(restored, 'immunoAnalysis'), Object.hasOwn(state, 'immunoAnalysis'));
+    assert.deepEqual(structuredClone(restored.immunoAnalysis), state.immunoAnalysis);
+  }
+});
+
+test('IF edits participate in guarded state-only cloud writes and cannot overwrite a replaced bundle', async () => {
+  const { c, project, storage } = fixture();
+  const row = { id: project.id, display_name: project.displayName, updated_at: 'v1',
+    bundle_path: 'section/1.zip', bundle_rev: 1, state: {}, meta: c.Cloud.metaOf(project) };
+  const options = { storage, cloud: { ...c.Cloud, configured: () => true, signedIn: () => true,
+    getProject: async () => structuredClone(row), patchRowIfUnchanged: async (id, patch, rev) => {
+      assert.equal(id, project.id);
+      assert.equal(rev, row.updated_at);
+      assert.deepEqual(Object.keys(patch).sort(), ['meta', 'state']);
+      Object.assign(row, structuredClone(patch), { updated_at: 'v2' });
+      return structuredClone(row);
+    } } };
+  Object.assign(project, { updatedAt: 'local1', cloudUpdatedAt: row.updated_at,
+    cloudStateHash: c.Cloud.hashSyncState(row.state), cloudRev: row.bundle_rev,
+    cloudBundlePath: row.bundle_path, immunoAnalysis: analysis() });
+  storage.getProject = async () => structuredClone(project);
+  storage.patchProjectFields = async (id, fields, { expectedUpdatedAt }) => {
+    assert.equal(expectedUpdatedAt, project.updatedAt);
+    Object.assign(project, fields, { updatedAt: 'local2' });
+    return structuredClone(project);
+  };
+  const pending = c.ProjectSync.localStatus(project, { ...options, remoteRow: row });
+  assert.deepEqual(Array.from(pending.changedFields), ['immunoAnalysis']);
+  assert.match(pending.reason, /免染ROI/);
+  await c.ProjectSync.saveState(structuredClone(project), options);
+  assert.deepEqual(row.state, { immunoAnalysis: analysis() });
+  assert.equal(project.cloudStateHash, c.Cloud.hashSyncState(row.state));
+  const fresh = { images: structuredClone(project.images) };
+  c.Cloud.replaceState(fresh, row.state);
+  assert.deepEqual(fresh.immunoAnalysis, analysis());
+  Object.assign(row, { bundle_rev: 2, bundle_path: 'section/2.zip' });
+  project.immunoAnalysis.rois = [];
+  await assert.rejects(c.ProjectSync.saveState(structuredClone(project), options), { code: 'PROJECT_SYNC_CONFLICT' });
+  assert.deepEqual(row.state, { immunoAnalysis: analysis() });
+});
+
+test('local IF edits pin the revision and geometry before an asynchronous database write', async () => {
+  const { c, project } = fixture();
+  c.structuredClone = structuredClone;
+  const patch = fields => c.ProjectStorage.patchProjectFields(project.id, fields);
+  await assert.rejects(patch({ immunoAnalysis: analysis() }), { code: 'LOCAL_CONFLICT' });
+  const success = result => {
+    const req = { result };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  };
+  project.updatedAt = 'v1';
+  let writes = 0;
+  c.indexedDB = { open: () => success({ transaction() {
+    const tx = { abort: () => tx.onabort(), objectStore: () => ({
+      get: () => success(structuredClone(project)),
+      put: data => { writes++; Object.assign(project, data); queueMicrotask(() => tx.oncomplete()); }
+    }) };
+    return tx;
+  } }) };
+  const fields = { immunoAnalysis: analysis() }, options = { expectedUpdatedAt: project.updatedAt };
+  const pending = c.ProjectStorage.patchProjectFields(project.id, fields, options);
+  project.images.IMMUNO_c.blobId = 'replacement';
+  project.updatedAt = options.expectedUpdatedAt = 'v2';
+  await assert.rejects(pending, { code: 'LOCAL_CONFLICT' });
+  assert.equal(writes, 0);
+  const draft = { immunoAnalysis: { version: 1, rois: [] } };
+  const next = c.ProjectStorage.patchProjectFields(project.id, draft, { expectedUpdatedAt: 'v2' });
+  draft.immunoAnalysis.rois.push(analysis().rois[0]);
+  await next;
+  assert.equal(writes, 1);
+  assert.deepEqual(project.immunoAnalysis, { version: 1, rois: [] });
+});
