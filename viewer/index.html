@@ -11,9 +11,14 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../lib/version.js?v=2.56.0"></script>
+    <script src="../lib/version.js?v=2.57.0"></script>
     <script src="../lib/offline-config.js"></script>
-    <script src="../lib/storage.js?v=2.56.0"></script>
+    <script src="../lib/storage.js?v=2.57.0"></script>
+    <script src="../lib/immuno-quant.js?v=2.57.0"></script>
+    <script src="../lib/immuno-native.js?v=2.57.0"></script>
+    <script src="./immuno-canvas.js?v=2.57.0"></script>
+    <script src="./immuno-workspace.js?v=2.57.0"></script>
+    <link rel="stylesheet" href="./immuno-workspace.css?v=2.57.0">
     <script src="../lib/otsu.js"></script>
     <script src="../lib/align.js"></script>
     <script src="../lib/alignment-orientation.js"></script>
@@ -32,11 +37,11 @@
     <script src="../lib/display-range.js"></script>
     <script src="../lib/ingest.js"></script>
     <script src="../lib/imzml.js"></script>
-    <script src="../lib/zipio.js?v=2.56.0"></script>
+    <script src="../lib/zipio.js?v=2.57.0"></script>
     <script src="../lib/excelio.js?v=2.42.0"></script>
     <script src="../lib/cloud-config.js"></script>
-    <script src="../lib/cloud.js"></script>
-    <script src="../lib/project-sync.js?v=2.56.0"></script>
+    <script src="../lib/cloud.js?v=2.57.0"></script>
+    <script src="../lib/project-sync.js?v=2.57.0"></script>
     <script src="./notes.js"></script>
     <script src="../lib/section-navigation.js?v=2.51.0"></script>
     <script src="../lib/msi-st-pairs.js"></script>
@@ -410,6 +415,7 @@
                     <div class="flex justify-between items-center mb-1 shrink-0">
                         <h2 class="text-sm font-semibold">Image Viewer</h2>
                         <div class="flex items-center gap-1">
+                            <button type="button" hidden id="immuno-analysis-btn" class="px-2 py-0.5 text-xs rounded border border-teal-600 bg-white text-teal-800 whitespace-nowrap" title="免染原画像の数値を調べ、必要に応じてMSIのROIと比較">免染ROI</button>
                             <button type="button" id="align-btn" class="px-2 py-0.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-700" title="HE 染色と MSI を重ね合わせる (自動 / 半自動)">重ね合わせ</button>
                             <span class="text-xs text-gray-400 ml-1" title="ホイールで拡大縮小、ドラッグでパン、2 本指でピンチ">🔍 <span id="zoom-readout">100%</span></span>
                             <button type="button" id="view-reset" class="px-2 py-0.5 text-xs rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-700" title="拡大・移動をリセット">リセット</button>
@@ -618,7 +624,7 @@
         let navigationModeOverride = null;
         let navigationLayerOverride = null;
         const viewerEditableFields = ['valueDisplay', 'visibleLayers', 'viewerTransform', 'rotation', 'otsu',
-            'roi', 'world_coords', 'alignment', 'layerDisplay', 'notes'];
+            'roi', 'world_coords', 'alignment', 'layerDisplay', 'notes', 'immunoAnalysis'];
         const sameViewerField = (left, right) => JSON.stringify(left) === JSON.stringify(right);
         // 大津法の状態
         let otsuState = { applied: false, strength: 0, manualThreshold: null, record: null };
@@ -4395,7 +4401,7 @@ function loadAllImages() {
     function viewerHasPendingEdits() {
       return !!(saveTimer || viewerSaving || viewerSaveConflict || notesWorkPending() ||
         document.querySelector('#notes-panel input:focus, #notes-panel textarea:focus') || Object.keys(viewerChanges()).length ||
-        drawingMode || drawingVertices.length || document.querySelector('.modal-backdrop') || otsuPending || otsuDraft);
+        drawingMode || drawingVertices.length || document.querySelector('.modal-backdrop, #if-workspace[open]') || otsuPending || otsuDraft);
     }
     function refreshViewerProject({ remote = false } = {}) {
       if (!viewerReady || !currentProject || viewerRefreshTask || sectionNavigation?.pending) return viewerRefreshTask;
@@ -4409,7 +4415,7 @@ function loadAllImages() {
         // A local gesture can start while the network is in flight.
         if (!latest || currentProject?.id !== id || viewerContextRevision !== revision) return;
         if (viewerHasPendingEdits()) { refreshValueDisplayUi(); return; }
-        const mustReload = ['grid', 'molecules', 'images', 'roi', 'world_coords', 'alignment', 'rotation', 'viewerTransform', 'otsu', 'visibleLayers', 'layerDisplay']
+        const mustReload = ['grid', 'molecules', 'images', 'roi', 'world_coords', 'alignment', 'rotation', 'viewerTransform', 'otsu', 'visibleLayers', 'layerDisplay', 'immunoAnalysis']
           .some(key => !sameViewerField(latest[key], viewerStoredProject?.[key]));
         if (mustReload) { location.reload(); return; }
         currentProject = latest;
@@ -4426,6 +4432,36 @@ function loadAllImages() {
       }).finally(() => { viewerRefreshTask = null; sectionNavigation?.update(); });
       return viewerRefreshTask;
     }
+    function setupImmunoWorkspace() {
+      const button = document.getElementById('immuno-analysis-btn');
+      button.hidden = !window.ImmunoNative?.group(currentProject);
+      button.onclick = () => {
+        if (sectionNavigation?.pending || !ImmunoNative.group(currentProject)) return;
+        const project = currentProject, revision = viewerContextRevision;
+        ImmunoWorkspace.open({
+          project, roiData: atlasData.roi, rasters: valueRasters,
+          async save(next) {
+            if (viewerSaveConflict || revision !== viewerContextRevision || currentProject?.id !== project.id ||
+                !sameViewerField(currentProject.images, project.images)) {
+              throw new Error('対象の切片または保存状態が変わりました。新しい版を確認してください。');
+            }
+            const previous = currentProject.immunoAnalysis;
+            currentProject.immunoAnalysis = next;
+            try {
+              const saved = await saveViewerProject();
+              if (!sameViewerField(saved?.immunoAnalysis, next)) throw new Error('保存内容を確認できません。');
+            } catch (error) {
+              if (currentProject?.immunoAnalysis === next) {
+                if (previous === undefined) delete currentProject.immunoAnalysis;
+                else currentProject.immunoAnalysis = previous;
+              }
+              throw error;
+            }
+          }
+        });
+      };
+    }
+
     function setupViewerRefresh() {
       viewerReady = true;
       Cloud.subscribeSessionChanges?.(() => { viewerActionNotice = ''; refreshViewerActionControls(); });
@@ -4582,7 +4618,7 @@ function loadAllImages() {
       if (viewerSaveConflict) return '保存できない編集があるため、現在の切片を保持しています。';
       if (notesPanel?.composing) return '日本語入力を確定してから切片を移動してください。';
       if (drawingMode || drawingVertices.length) return 'ROIの描画を完了または取り消してから切片を移動してください。';
-      if (document.querySelector('.modal-backdrop')) return '開いているダイアログを完了または閉じてください。';
+      if (document.querySelector('.modal-backdrop, #if-workspace[open]')) return '開いているダイアログを完了または閉じてください。';
       if (otsuControlsLocked || otsuPending || otsuDraft) return '表示マスクを確定または取り消してください。';
       if (Object.values(viewerActions).some(Boolean)) return '保存・書き出し・読み込みが完了するまでお待ちください。';
       if (viewerRefreshTask) return '最新設定の確認が完了するまでお待ちください。';
@@ -4615,7 +4651,7 @@ function loadAllImages() {
       link.addEventListener('click', async event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        if (drawingVertices.length || document.querySelector('.modal-backdrop') || otsuPending || otsuDraft) {
+        if (drawingVertices.length || document.querySelector('.modal-backdrop, #if-workspace[open]') || otsuPending || otsuDraft) {
           viewerRefreshNotice = '編集中のROI・位置合わせ・表示マスクを確定してから3Dモデルへ戻ってください。';
           refreshValueDisplayUi();
           return;
@@ -4659,6 +4695,7 @@ function loadAllImages() {
         document.getElementById('back-master').href = '../index.html?series=' +
           encodeURIComponent(SectionNavigation.seriesOf(currentProject).id);
         setupViewerRefresh();
+        setupImmunoWorkspace();
         setupStack3DReturn(params, projectId);
         setupViewerSectionNavigation();
         window.SectionGallery?.create({ getContext: () => ({ currentProject,
