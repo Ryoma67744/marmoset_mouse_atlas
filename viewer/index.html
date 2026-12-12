@@ -11,9 +11,9 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../lib/version.js?v=2.53.0"></script>
+    <script src="../lib/version.js?v=2.54.0"></script>
     <script src="../lib/offline-config.js"></script>
-    <script src="../lib/storage.js"></script>
+    <script src="../lib/storage.js?v=2.54.0"></script>
     <script src="../lib/otsu.js"></script>
     <script src="../lib/align.js"></script>
     <script src="../lib/alignment-orientation.js"></script>
@@ -32,7 +32,7 @@
     <script src="../lib/display-range.js"></script>
     <script src="../lib/ingest.js"></script>
     <script src="../lib/imzml.js"></script>
-    <script src="../lib/zipio.js"></script>
+    <script src="../lib/zipio.js?v=2.54.0"></script>
     <script src="../lib/excelio.js?v=2.42.0"></script>
     <script src="../lib/cloud-config.js"></script>
     <script src="../lib/cloud.js"></script>
@@ -45,7 +45,7 @@
     <script src="../lib/section-display.js"></script>
     <script src="../lib/section-edge-mask.js"></script>
     <script src="../lib/stack3d.js?v=2.51.0"></script>
-    <script src="../lib/section-gallery-data.js?v=2.51.0"></script>
+    <script src="../lib/section-gallery-data.js?v=2.54.0"></script>
     <script src="../lib/section-gallery.js?v=2.37.1"></script>
     <link rel="stylesheet" href="../lib/section-gallery.css?v=2.37.1">
     <style>
@@ -89,6 +89,11 @@
              一括で外す」作りで、ウィンドウのリサイズなどでも呼ばれるため、
              共用すると選択の印がすぐ消えてしまう。色も分けて役割を混ぜない。 */
         .thumbnail.ref-active { border-color: #f59e0b; }
+        #ref-caption { max-width: calc(100% - 12px); overflow-wrap: anywhere; }
+        #thumbnail-container.multi-stain { flex-wrap: nowrap; overflow-x: auto; gap: 2px; }
+        #thumbnail-container.multi-stain > [data-slot-number] { min-width: 94px; }
+        #thumbnail-container .ref-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #thumbnail-container .thumbnail[role="button"]:focus-visible { outline: 2px solid #2563eb; outline-offset: -3px; }
         /* レイヤのチップ (横並び)。
            ★ 並びは Tailwind ではなくここで指定する。ブラウザテストは Tailwind CDN を
              差し替えて動かすので、レイアウトを CDN 側に依存させない。 */
@@ -409,7 +414,7 @@
                     <div id="viewer-split" class="flex-1 min-h-0 flex gap-1">
                         <div id="atlas-pane" class="hidden relative border border-gray-300 rounded bg-black overflow-hidden">
                             <img id="atlas-image" alt="Atlas" class="absolute inset-0 w-full h-full object-contain">
-                            <span id="ref-caption" class="absolute top-1 left-1 text-[10px] text-gray-300 bg-black/50 px-1 rounded pointer-events-none">Atlas</span>
+                            <span id="ref-caption" role="status" class="absolute top-1 left-1 text-xs text-gray-100 bg-black/70 px-1 rounded pointer-events-none">Atlas</span>
                         </div>
                         <div id="image-viewer" class="relative border border-gray-300 rounded bg-black overflow-hidden">
                             <img id="sizing-image" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='900'%3E%3Crect width='1200' height='900' fill='%23000'/%3E%3C/svg%3E" alt="Sizing reference" class="absolute w-full h-full opacity-0 object-contain">
@@ -457,7 +462,7 @@
                 </div>
 
                 <!-- Row 2, Col 1: IMAGES -->
-                <div class="bg-white p-2 rounded shadow-sm overflow-hidden">
+                <div class="bg-white p-2 rounded shadow-sm overflow-hidden min-w-0">
                     <div id="toggle-image-selection" class="flex justify-between items-center cursor-pointer mb-1">
                         <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-wide">Images</h2>
                         <svg id="icon-image-selection" class="w-4 h-4 transition-transform transform" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
@@ -932,11 +937,13 @@
          *   保存して他の PC でも同じ向きで開けるようにする。
          */
         let rotationState = { all: 0, he: 0, msi: 0 };
-        // 左半分に映している参照画像のキー (ATLAS_KEY / IMMUNO_KEY / null)
+        // Atlas → 免疫染色（登録した表示順）。参照画像の原寸データを合成用の画像一覧に入れない。
+        const referenceImages = new Map();
         let activeRefKey = null;
+        let refRequest = 0;
 
         /** 重ね合わせに参加しない「並べて見るだけ」の画像か。 */
-        function isRefKey(key) { return key === ATLAS_KEY || key === IMMUNO_KEY; }
+        function isRefKey(key) { return key === ATLAS_KEY || ImmunoImages.isKey(key); }
 
         // MSI サムネイル要素を key → <img> で保持(輝度変更時に再描画するため)
         const msiThumbRefs = new Map();
@@ -1298,7 +1305,7 @@
             populateRoiList();
             // ★ キャンバスの寸法を決める前に出す。あとから左半分が現れると
             //   #image-viewer の幅が縮み、フィット計算が古い幅のままずれる。
-            refreshRefPane();
+            await initializeRefPane();
             await loadAllImages();
             // ★ 設定 (生単位のウィンドウ) を先に作る。サムネイルを先に描くと
             //   imageSettings がまだ無く、既定ウィンドウ [0,1] で真っ白に焼ける。
@@ -1444,7 +1451,7 @@ function loadAllImages() {
         function formatDisplayName(key) {
             if (key === ATLAS_KEY) return "Atlas";
             // ★ includes("HE") / includes("IF") より前に置く
-            if (key === IMMUNO_KEY) return "免疫染色";
+            if (ImmunoImages.isKey(key)) return referenceImages.get(key)?.label || "免疫染色";
             if (key.startsWith("MSI_")) {
                 return `MSI (${key.substring(4).replace('_', '-')})`;
             }
@@ -2309,45 +2316,82 @@ function loadAllImages() {
             return canvas;
         }
 
-        /**
-         * 参照画像 (Atlas / 免疫染色) を左半分に出す。
-         * どちらも登録されていなければ枠ごと隠して、これまでどおり
-         * 右側 (通常の表示) が全幅を使う。
-         * ★ 重ね合わせはしない。並べて見るための画像なので、
-         *   合成にもチェックボックスにも関わらせない。
-         */
-        function refreshRefPane() {
-            const has = (k) => !!(atlasData.images && atlasData.images[k]);
-            // 保存されていたキーが無いデータでは、ある方へ黙って落とす
-            if (!activeRefKey || !has(activeRefKey)) {
-                activeRefKey = has(ATLAS_KEY) ? ATLAS_KEY : (has(IMMUNO_KEY) ? IMMUNO_KEY : null);
-            }
-            const pane = document.getElementById('atlas-pane');
-            const img = document.getElementById('atlas-image');
-            const cap = document.getElementById('ref-caption');
-            if (!pane || !img) return;
-            if (!activeRefKey) {
-                pane.classList.add('hidden');
-                img.removeAttribute('src');
-                return;
-            }
-            const src = atlasData.images[activeRefKey];
-            if (img.getAttribute('src') !== src) img.src = src;
-            if (cap) cap.textContent = formatDisplayName(activeRefKey);
-            pane.classList.remove('hidden');
-            markRefThumb();
+        // ギャラリーと同じ読み込みキューを使い、同じ原本の同時読み込みをまとめる。
+        // 原寸画像は表示中の1枚のみ残す。プレビューは編集・保存の対象にしない。
+        function loadReference(ref) {
+            if (ref.pending) return ref.pending;
+            const section = { project: currentProject, _storage: ProjectStorage, _images: new Map() };
+            ref.pending = Stack3D.loadReferenceImage(section, ref.key).then(image => {
+                if (!image) throw new Error('画像データが見つかりません。');
+                if (!ref.preview) {
+                    const scale = Math.min(1, 320 / Math.max(image.naturalWidth, image.naturalHeight));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+                    ref.preview = canvas.toDataURL();
+                    // 生成待ちの画像を先にクリックした場合も、その場でサムネイルを更新する。
+                    if (ref.thumb) {
+                        ref.thumb.alt = ref.label;
+                        ref.thumb.src = ref.preview;
+                    }
+                }
+                return image.src;
+            }).finally(() => {
+                Stack3D.releaseSection(section);
+                ref.pending = null;
+            });
+            return ref.pending;
         }
 
-        /** 左半分に映すものを切り替える (IMAGES のサムネイルを押したとき)。 */
-        // ★ 切り替えても左右の幅は変わらない (img の src を差し替えるだけ) ので、
-        //   キャンバスのフィット計算はやり直さなくてよい。
-        //   もし将来「片方だけのときは枠を隠す」等で幅が動く作りにしたら、
-        //   setCanvasSize() を呼び直す必要が出てくる。
-        function setRefPane(key) {
-            if (!isRefKey(key)) return;
-            if (!(atlasData.images && atlasData.images[key])) return;
+        // 先頭が破損・欠落しても、次の読み込める参照画像を初期表示する。
+        async function initializeRefPane() {
+            for (const key of referenceImages.keys()) {
+                if (await setRefPane(key)) return;
+                referenceImages.delete(key);
+            }
+            activeRefKey = null;
+            document.getElementById('atlas-pane').classList.add('hidden');
+            document.getElementById('atlas-image').removeAttribute('src');
+        }
+
+        async function setRefPane(key) {
+            const ref = referenceImages.get(key);
+            if (!ref) return false;
+            const request = ++refRequest;
             activeRefKey = key;
-            refreshRefPane();
+            markRefThumb();
+            const img = document.getElementById('atlas-image');
+            const cap = document.getElementById('ref-caption');
+            img.alt = ref.label;
+            // 画像と染色名が取り違えられないよう、読み込み中も前の画像を残さない。
+            img.removeAttribute('src');
+            cap.textContent = ref.label + '（読み込み中…）';
+            try {
+                const src = await loadReference(ref);
+                if (request !== refRequest) return false;
+                img.src = src;
+                cap.textContent = ref.label;
+                document.getElementById('atlas-pane').classList.remove('hidden');
+                return true;
+            } catch (error) {
+                if (request === refRequest) cap.textContent = ref.label + '（画像を読み込めません）';
+                console.warn('[viewer] 参照画像を読み込めません', key, error);
+                return false;
+            }
+        }
+
+        // 初期表示を待たせず、残りは順に縮小して原寸の展開メモリを解放する。
+        async function loadReferenceThumbnails() {
+            for (const ref of referenceImages.values()) {
+                if (ref.preview || !ref.thumb) continue;
+                try {
+                    await loadReference(ref);
+                } catch (error) {
+                    ref.thumb.alt = ref.label + '（読み込み失敗）';
+                    console.warn('[viewer] サムネイルを読み込めません', ref.key, error);
+                }
+            }
         }
 
         /** 参照画像のサムネイルのうち、いま映しているものに印を付ける。 */
@@ -2356,6 +2400,7 @@ function loadAllImages() {
             thumbs.forEach(t => {
                 if (!isRefKey(t.dataset.key)) return;
                 t.classList.toggle('ref-active', t.dataset.key === activeRefKey);
+                t.setAttribute('aria-pressed', String(t.dataset.key === activeRefKey));
             });
         }
 
@@ -2363,9 +2408,7 @@ function loadAllImages() {
             const container = document.getElementById('thumbnail-container');
             container.innerHTML = ''; 
 
-            const allKeys = atlasData.images ? Object.keys(atlasData.images) : [];
-            const atlasKeys = allKeys.filter(k => k === ATLAS_KEY);
-            const immunoKeys = allKeys.filter(k => k === IMMUNO_KEY);
+            const allKeys = Object.keys(atlasData.images || {}).filter(k => !isRefKey(k));
             const heKeys = allKeys.filter(k => k.toUpperCase().includes('HE_STAIN'));
             const ifKeys = allKeys.filter(k => k.toUpperCase().includes('IF_STAIN'));
             const rawMsi = allKeys.filter(k => k.toUpperCase().includes('MSI_'));
@@ -2378,11 +2421,11 @@ function loadAllImages() {
             // 実画像のみ残す。 "No Image" placeholder はユーザー要件により描画しない。
             // 参照画像 (Atlas → 免疫染色) が一番左。以降はこれまでどおり HE → IF → MSI。
             const rawSlots = [
-                atlasKeys[0] || null, immunoKeys[0] || null,
                 heKeys[0] || null, ifKeys[0] || null, ifKeys[1] || null, ifKeys[2] || null,
                 ...msiKeys
             ];
-            const slots = rawSlots.filter(key => key && atlasData.images[key]);
+            const slots = [...referenceImages.keys(), ...rawSlots.filter(key => key && atlasData.images[key])];
+            container.classList.toggle('multi-stain', [...referenceImages.keys()].filter(ImmunoImages.isKey).length > 1);
 
             if (slots.length === 0) {
                 container.innerHTML = '<p class="text-gray-500 text-xs">No images found.</p>';
@@ -2405,16 +2448,31 @@ function loadAllImages() {
                 rotBox.className = 'thumb-rot-box';
 
                 const thumb = document.createElement('img');
-                const src = atlasData.images[key];
-                thumb.src = src;
+                const ref = referenceImages.get(key);
+                const src = ref ? ref.preview : atlasData.images[key];
+                if (src) thumb.src = src;
                 thumb.alt = formatDisplayName(key);
                 thumb.className = 'thumbnail';
                 thumb.dataset.key = key;
                 thumb.onclick = () => setActiveImage(key);
-                // 左半分に映している参照画像には印を付ける
-                if (isRefKey(key) && key === activeRefKey) thumb.classList.add('ref-active');
+                if (ref) {
+                    ref.thumb = thumb;
+                    thumb.tabIndex = 0;
+                    thumb.setAttribute('role', 'button');
+                    thumb.setAttribute('aria-label', ref.label);
+                    thumb.setAttribute('aria-pressed', String(key === activeRefKey));
+                    thumb.classList.toggle('ref-active', key === activeRefKey);
+                    thumb.onkeydown = event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            thumb.click();
+                        }
+                    };
+                    slotWrapper.title = [ref.label, ref.filename].filter(Boolean).join(' · ');
+                }
 
-                if (key.toUpperCase().includes('HE_STAIN') || key.toUpperCase().includes('IF_STAIN')) {
+                if (!ref && (key.toUpperCase().includes('HE_STAIN') || key.toUpperCase().includes('IF_STAIN'))) {
                   thumb.classList.add('heif-thumb');
                   heThumbRefs.set(key, thumb);
                   // モノクロ指定なら、読み込み後に潰した画像へ差し替える
@@ -2456,18 +2514,20 @@ function loadAllImages() {
                     titleOverlay.appendChild(dot);
                 }
                 const titleText = document.createElement('span');
+                if (ref) titleText.className = 'ref-label';
                 titleText.textContent = formatDisplayName(key) + (isMouseStandard(key) ? ' · raw QC' : '');
                 titleOverlay.appendChild(titleText);
                 slotWrapper.appendChild(titleOverlay);
 
                 container.appendChild(slotWrapper);
             });
+            loadReferenceThumbnails();
         }
 
         async function setActiveImage(imageKey) {
             // ★ 参照画像 (Atlas / 免疫染色) は重ね合わせの対象ではないので、
             //   チェックボックスが無い。押されたら左半分の表示を切り替える。
-            if (isRefKey(imageKey)) { setRefPane(imageKey); return; }
+            if (isRefKey(imageKey)) return setRefPane(imageKey);
             if (mouseRatioStandardBlocked(imageKey)) {
                 await changeValueMode('raw');
                 if (valueDisplay.mode !== 'raw') return;
@@ -4298,7 +4358,13 @@ function loadAllImages() {
         atlasData.images[m.key] = MSIRaster.bakeToPngDataUrl(values, r.W, r.H, r.stats.bakeLo, r.stats.bakeHi);
       }
 
+      referenceImages.clear();
+      if (p.images?.[ATLAS_KEY]) referenceImages.set(ATLAS_KEY, {
+        key: ATLAS_KEY, label: 'Atlas', filename: p.images[ATLAS_KEY].filename,
+      });
+      for (const entry of ImmunoImages.entries(p)) referenceImages.set(entry.key, { ...entry });
       for (const key of Object.keys(p.images || {})) {
+        if (isRefKey(key)) continue;
         const im = p.images[key];
         try {
           const rec = await ProjectStorage.getBlob(im.blobId);
