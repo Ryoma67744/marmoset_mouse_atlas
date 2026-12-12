@@ -476,7 +476,7 @@ test('unsynchronized edits appear as a compact header warning with complete acce
         listProjects: async () => (await ProjectStorage.listProjects()).map(p => ({ id: p.id, display_name: p.displayName }))
       };`
     }));
-    await h.context.route(h.baseURL + '/lib/project-sync.js', route => route.fulfill({
+    await h.context.route(/\/lib\/project-sync\.js(?:\?.*)?$/, route => route.fulfill({
       contentType: 'application/javascript', body: `window.ProjectSync = {
         ensureLocal: id => ProjectStorage.getProject(id),
         statusOf: p => p.id === 'stack-skipped' ? { status: 'current' } : {

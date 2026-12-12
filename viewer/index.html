@@ -11,9 +11,9 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../lib/version.js?v=2.55.0"></script>
+    <script src="../lib/version.js?v=2.56.0"></script>
     <script src="../lib/offline-config.js"></script>
-    <script src="../lib/storage.js?v=2.55.0"></script>
+    <script src="../lib/storage.js?v=2.56.0"></script>
     <script src="../lib/otsu.js"></script>
     <script src="../lib/align.js"></script>
     <script src="../lib/alignment-orientation.js"></script>
@@ -32,11 +32,11 @@
     <script src="../lib/display-range.js"></script>
     <script src="../lib/ingest.js"></script>
     <script src="../lib/imzml.js"></script>
-    <script src="../lib/zipio.js?v=2.55.0"></script>
+    <script src="../lib/zipio.js?v=2.56.0"></script>
     <script src="../lib/excelio.js?v=2.42.0"></script>
     <script src="../lib/cloud-config.js"></script>
     <script src="../lib/cloud.js"></script>
-    <script src="../lib/project-sync.js"></script>
+    <script src="../lib/project-sync.js?v=2.56.0"></script>
     <script src="./notes.js"></script>
     <script src="../lib/section-navigation.js?v=2.51.0"></script>
     <script src="../lib/msi-st-pairs.js"></script>
@@ -45,7 +45,7 @@
     <script src="../lib/section-display.js"></script>
     <script src="../lib/section-edge-mask.js"></script>
     <script src="../lib/stack3d.js?v=2.51.0"></script>
-    <script src="../lib/section-gallery-data.js?v=2.55.0"></script>
+    <script src="../lib/section-gallery-data.js?v=2.56.0"></script>
     <script src="../lib/section-gallery.js?v=2.37.1"></script>
     <link rel="stylesheet" href="../lib/section-gallery.css?v=2.37.1">
     <style>
@@ -264,9 +264,47 @@
         #open-msi-st:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
         #open-msi-st[aria-disabled="true"] { color:#64748b; border-color:#cbd5e1; background:#f1f5f9; cursor:not-allowed; }
         #msi-st-navigation-status { font-size:11px; color:#64748b; }
+        #temporary-viewer { box-sizing:border-box; height:100vh; display:flex; flex-direction:column;
+            gap:12px; padding:16px; overflow:auto; font-size:14px; color:#1f2937; }
+        #temporary-viewer header, #temporary-controls, #temporary-stains { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        #temporary-viewer header, #temporary-controls { justify-content:space-between; }
+        #temporary-viewer h1 { font-size:18px; font-weight:700; overflow-wrap:anywhere; }
+        #temporary-viewer a { color:#1d4ed8; text-decoration:underline; }
+        #temporary-note { background:#fffbeb; border-left:4px solid #f59e0b; color:#78350f; padding:9px 12px; }
+        #temporary-viewer button, #temporary-viewer select { border:1px solid #94a3b8; border-radius:5px;
+            padding:5px 11px; background:white; overflow-wrap:anywhere; }
+        #temporary-viewer button[aria-pressed="true"] { background:#1d4ed8; border-color:#1d4ed8; color:white; }
+        #temporary-frame { flex:1; min-height:160px; overflow:auto; display:flex; background:#000; border-radius:6px; }
+        #temporary-frame img { flex:none; display:block; margin:auto; height:auto; max-width:none; }
+        #temporary-frame.fit img { max-height:100%; max-width:100%; object-fit:contain; }
     </style>
 </head>
 <body class="text-gray-800">
+
+    <template id="temporary-template">
+        <main id="temporary-viewer">
+            <header>
+                <h1 id="temporary-title">免染画像の一時閲覧</h1>
+                <a id="temporary-back" href="../index.html">登録済みデータ一覧に戻る</a>
+            </header>
+            <p id="temporary-note">このブラウザの保存容量が不足しています。免染画像のみを一時的に表示します。
+                この画面では編集・保存はできません。通常のViewerを開くには、端末の空き容量を確保してから一覧で開き直してください。</p>
+            <div id="temporary-controls">
+                <div id="temporary-stains" role="group" aria-label="免染画像の切り替え"></div>
+                <label>表示倍率
+                    <select id="temporary-zoom" disabled>
+                        <option value="0">全体</option>
+                        <option value="0.5">50%</option>
+                        <option value="1">原寸 (100%)</option>
+                        <option value="2">200%</option>
+                        <option value="4">400%</option>
+                    </select>
+                </label>
+            </div>
+            <p id="temporary-status" role="status" aria-live="polite">クラウドの画像を取得しています…</p>
+            <div id="temporary-frame" class="fit" tabindex="0" role="region" aria-label="免染画像"></div>
+        </main>
+    </template>
 
     <div class="h-screen flex flex-col overflow-hidden">
         <!-- Header (compact) -->
@@ -4225,14 +4263,105 @@ function loadAllImages() {
     // =====================================================================
     // データ読み込み
     // =====================================================================
+    function viewerPendingFolders(projectId, strict = false) {
+      const pending = {};
+      try { if (localStorage.getItem('marmoset:pendingFolderChange:' + encodeURIComponent(projectId))) pending[projectId] = true; }
+      catch (_) { if (strict) throw new Error('フォルダーの同期状態を確認できません。'); }
+      return pending;
+    }
+
+    // Never assign this snapshot to currentProject. The editable Viewer, its
+    // autosave handlers, and the normal refresh path must remain uninitialized.
+    async function openQuotaPreview(projectId, originalError) {
+      if (!cloudOn() || await ProjectStorage.getProject(projectId)) {
+        throw originalError || new Error('一時閲覧はログイン中の未取得の切片でのみ利用できます。一覧で確認してください。');
+      }
+      await domReady;
+      const el = id => document.getElementById('temporary-' + id);
+      document.body.replaceChildren(el('template').content.cloneNode(true));
+      const frame = el('frame'), stains = el('stains'), zoom = el('zoom'), status = el('status');
+      const controller = new AbortController(), signal = controller.signal;
+      let temporary, loading, unsubscribe;
+      function clearSession() {
+        if (signal.aborted) return;
+        controller.abort();
+        unsubscribe?.();
+        if (loading) Stack3D.releaseSection(loading);
+        loading = temporary = null;
+        frame.replaceChildren();
+        stains.replaceChildren();
+        el('title').textContent = '免染画像の一時閲覧';
+        el('back').href = '../index.html';
+        zoom.disabled = true;
+        status.textContent = '一時閲覧を終了しました。再度開くには登録済みデータ一覧へ戻ってください。';
+      }
+      unsubscribe = Cloud.subscribeSessionChanges?.(({ signedIn }) => { if (!signedIn) clearSession(); });
+      window.addEventListener('pagehide', clearSession, { once: true, signal });
+      window.addEventListener('focus', () => { if (!cloudOn()) clearSession(); }, { signal });
+      function resize() {
+        const img = frame.firstElementChild;
+        if (!img) return;
+        const factor = Number(zoom.value);
+        frame.classList.toggle('fit', !factor);
+        img.style.width = factor ? Math.round(img.naturalWidth * factor) + 'px' : '';
+        frame.scrollLeft = (frame.scrollWidth - frame.clientWidth) / 2;
+        frame.scrollTop = (frame.scrollHeight - frame.clientHeight) / 2;
+      }
+      zoom.addEventListener('change', resize, { signal });
+      async function show(entry) {
+        if (signal.aborted || !cloudOn()) { clearSession(); return; }
+        if (loading) Stack3D.releaseSection(loading);
+        const section = { project: temporary.project, _storage: temporary.storage, _images: new Map() };
+        loading = section;
+        for (const button of stains.children) button.setAttribute('aria-pressed', String(button.dataset.key === entry.key));
+        frame.replaceChildren();
+        zoom.disabled = true;
+        status.textContent = entry.label + ' を読み込んでいます…';
+        try {
+          const img = await Stack3D.loadReferenceImage(section, entry.key);
+          if (loading !== section || signal.aborted) return;
+          if (!cloudOn()) { clearSession(); return; }
+          if (!img) throw new Error('免染画像の原本がありません。');
+          img.alt = entry.label;
+          frame.replaceChildren(img);
+          zoom.disabled = false;
+          resize();
+          status.textContent = entry.label + '　' + img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+        } catch (error) {
+          if (loading === section) status.textContent = entry.label + ' を表示できません。' + error.message;
+        } finally {
+          Stack3D.releaseSection(section);
+          if (loading === section) loading = null;
+        }
+      }
+      try {
+        const result = await ProjectSync.openTemporary(projectId, { storage: ProjectStorage, cloud: Cloud, zip: ZipIO, requireAbsent: true,
+          pendingFolderChanges: () => viewerPendingFolders(projectId, true), signal });
+        if (signal.aborted || !cloudOn()) { clearSession(); return; }
+        temporary = result;
+        const project = result.project;
+        el('title').textContent = project.displayName + '　免染画像の一時閲覧';
+        el('back').href = '../index.html?series=' + encodeURIComponent(SectionNavigation.seriesOf(project).id);
+        const entries = ImmunoImages.entries(project);
+        for (const entry of entries) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.key = entry.key;
+          button.textContent = entry.label;
+          button.addEventListener('click', () => show(entry), { signal });
+          stains.appendChild(button);
+        }
+        if (entries.length) await show(entries[0]);
+        else status.textContent = 'この切片には免染画像が登録されていません。';
+      } catch (error) {
+        if (!signal.aborted) status.textContent = '一時閲覧を開始できません。' + error.message;
+      }
+    }
+
     async function ensureViewerProject(projectId) {
       const project = await ProjectSync.ensureLocal(projectId, { storage: ProjectStorage, cloud: window.Cloud, zip: ZipIO,
         canApplyRemote: () => !viewerReady || !viewerHasPendingEdits(),
-        pendingFolderChanges: () => {
-          const pending = {};
-          try { if (localStorage.getItem('marmoset:pendingFolderChange:' + encodeURIComponent(projectId))) pending[projectId] = true; } catch (_) {}
-          return pending;
-        } });
+        pendingFolderChanges: () => viewerPendingFolders(projectId) });
       const status = ProjectSync.statusOf(project);
       viewerRefreshNotice = ['conflict', 'offline', 'pending', 'missing-remote'].includes(status?.status)
         ? status.reason + '。この PC のデータを表示しています。Master で確認してください。' : '';
@@ -4513,7 +4642,17 @@ function loadAllImages() {
           location.replace('../index.html');
           return;
         }
-        await loadProject(projectId);
+        if (params.get('preview') === 'quota') {
+          await openQuotaPreview(projectId);
+          return;
+        }
+        try {
+          await loadProject(projectId);
+        } catch (error) {
+          if (currentProject || error.name !== 'QuotaExceededError') throw error;
+          await openQuotaPreview(projectId, error);
+          return;
+        }
         await domReady;
         consumeSectionNavigationView();
         await initializeViewer();

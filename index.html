@@ -276,12 +276,12 @@
         </div>
     </dialog>
 
-    <script src="lib/version.js?v=2.55.0"></script>
+    <script src="lib/version.js?v=2.56.0"></script>
     <script src="lib/offline-config.js"></script>
-    <script src="lib/storage.js?v=2.55.0"></script>
-    <script src="lib/offline-workspace.js?v=2.55.0"></script>
-    <script src="lib/offline-prepare.js"></script>
-    <script src="lib/offline-ui.js?v=2.55.0"></script>
+    <script src="lib/storage.js?v=2.56.0"></script>
+    <script src="lib/offline-workspace.js?v=2.56.0"></script>
+    <script src="lib/offline-prepare.js?v=2.56.0"></script>
+    <script src="lib/offline-ui.js?v=2.56.0"></script>
     <script src="lib/series-import.js"></script>
     <script src="lib/otsu.js"></script>
     <script src="lib/align.js"></script>
@@ -292,18 +292,18 @@
     <script src="lib/normalization-ui.js"></script>
     <script src="lib/ingest.js"></script>
     <script src="lib/imzml.js"></script>
-    <script src="lib/zipio.js?v=2.55.0"></script>
+    <script src="lib/zipio.js?v=2.56.0"></script>
     <script src="lib/excelio.js"></script>
     <script src="lib/cloud-config.js"></script>
     <script src="lib/cloud.js"></script>
-    <script src="lib/project-sync.js"></script>
-    <script src="lib/immuno-batch.js?v=2.55.0"></script>
+    <script src="lib/project-sync.js?v=2.56.0"></script>
+    <script src="lib/immuno-batch.js?v=2.56.0"></script>
     <script src="lib/section-navigation.js?v=2.51.0"></script>
     <script src="lib/section-display.js"></script>
     <script src="lib/section-edge-mask.js"></script>
     <script src="lib/stack3d-high-value-mask.js?v=2.44.0"></script>
     <script src="lib/stack3d.js?v=2.51.0"></script>
-    <script src="lib/section-gallery-data.js?v=2.55.0"></script>
+    <script src="lib/section-gallery-data.js?v=2.56.0"></script>
     <script src="lib/section-gallery.js?v=2.37.1"></script>
     <script>
     (function () {
@@ -1785,9 +1785,20 @@
                 await refreshProjectList();
             });
             row.querySelector('[data-act="open"]').addEventListener('click', async () => {
+                const viewer = 'viewer/index.html?project=' + encodeURIComponent(p.id);
                 try { await ensureLocal(p); }
-                catch (e) { showError('クラウドから取得できませんでした: ' + e.message); return; }
-                location.href = 'viewer/index.html?project=' + encodeURIComponent(p.id);
+                catch (e) {
+                    setProgress(null);
+                    if (e?.name === 'QuotaExceededError' && p.__cloudOnly && cloudReady()) {
+                        location.href = viewer + '&preview=quota';
+                        return;
+                    }
+                    showError(e?.name === 'QuotaExceededError'
+                        ? 'ブラウザーの保存容量が不足しています。手元の未送信データを保護し、空き容量を確認してください。'
+                        : 'クラウドから取得できませんでした: ' + (e.message || String(e)));
+                    return;
+                }
+                location.href = viewer;
             });
             row.querySelector('[data-act="contents"]').addEventListener('click', async () => {
                 // ★ ensureLocal の戻り値を使う。cache の p は古いことがある
@@ -2728,15 +2739,18 @@
                         (i / projects.length) * 0.85,
                         { cancellable: true });
                     try {
-                        // reload() で得た最新クラウド行を渡すことで、必要なデータだけ
-                        // ensureLocal() が ZIP を取得し、ローカルキャッシュへ展開する。
-                        const project = await ensureLocal(row, { allowConflictPrompt: false });
+                        // A restore export needs no persistent copy of a remote-only section.
+                        const temporary = restore && row.__cloudOnly && row.__row && cloudReady()
+                            ? await ProjectSync.openTemporary(row.id, { storage:ProjectStorage, cloud:Cloud, zip:ZipIO,
+                                expectedRow:row.__row, requireAbsent:true, pendingFolderChanges:readFolderChanges })
+                            : null;
+                        const project = temporary?.project || await ensureLocal(row, { allowConflictPrompt: false });
                         if (cloudOn()) { setStatus(''); setProgress(null); }
                         if (!project || !project.molecules) throw new Error('データ本体が見つかりません');
                         // 一括出力では競合する手元の編集を上書きせず、このデータだけを除外する。
                         // 最新性の検査は個別取得と同じままにし、残りのデータの出力を続ける。
                         assertLatestCloudProject(row, project);
-                        project.folderPath = ProjectStorage.folderPathNames(project.folderId, cache.tree.byId);
+                        project.folderPath = temporary?.folderPath || ProjectStorage.folderPathNames(project.folderId, cache.tree.byId);
                         base.folderPath = project.folderPath.length ? project.folderPath.join(' / ') : '(ルート)';
                         base.moleculeNames = project.molecules
                             .map(m => m && m.name != null ? String(m.name) : '')
@@ -2754,7 +2768,7 @@
                             // 通し番号で同名・同じ安全化名のデータも上書きしない。
                             const name = ZipIO.safeName(project.displayName || project.id).slice(0, 100);
                             const archivePath = 'datasets/' + String(i + 1).padStart(4, '0') + '_' + name + '.zip';
-                            const projectBlob = await ZipIO.exportProject(project, { storage: ProjectStorage }, { strict: true });
+                            const projectBlob = await ZipIO.exportProject(project, { storage: temporary?.storage || ProjectStorage }, { strict: true });
                             addFile(archivePath, projectBlob);
                             records.push(Object.assign(base, { status: 'success', archivePath }));
                         } else {
