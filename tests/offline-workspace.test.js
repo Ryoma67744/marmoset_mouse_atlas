@@ -179,18 +179,101 @@ test('workspace rejects a missing scientific reference even with recomputed vali
 });
 
 test('workspace bounds input before allocating its buffer and rejects unsafe workspace IDs', async () => {
-  assert.equal(api().LIMITS.archive, 1024 * 1024 * 1024, 'the combined archive supports 1 GiB');
+  assert.equal(api().LIMITS.archive, 3 * 1024 * 1024 * 1024, 'the combined archive supports 3 GiB');
   assert.equal(api().LIMITS.entry, 256 * 1024 * 1024, 'per-entry guard remains unchanged');
-  let readInsideRaisedLimit = false;
-  await assert.rejects(api().decode({
-    size: 512 * 1024 * 1024 + 1,
-    arrayBuffer() { readInsideRaisedLimit = true; throw new Error('read within 1 GiB'); },
-  }), /read within 1 GiB/);
-  assert.equal(readInsideRaisedLimit, true, 'more than 512 MiB must no longer be rejected up front');
-  await assert.rejects(api().decode({ size: api().LIMITS.archive + 1, arrayBuffer() { throw new Error('must not read'); } }), /1 GiB/);
+  for (const size of [1024 ** 3 + 1, 2 * 1024 ** 3 + 1, api().LIMITS.archive]) {
+    await assert.rejects(api().decode({
+      size,
+      arrayBuffer() { throw new Error('must not read whole ZIP'); },
+      slice(start, end) {
+        assert.equal(end, size);
+        assert.equal(end - start, 65557);
+        throw new Error('read footer');
+      },
+    }), /read footer/);
+  }
+  await assert.rejects(api().decode({ size: api().LIMITS.archive + 1, slice() { throw new Error('must not read'); } }), /3 GiB/);
   for (const id of ['../data', '-starts-with-symbol', 'with spaces', 'x'.repeat(81)]) {
     await assert.rejects(api().encode(fixture(), { workspaceId: id }), /ID が不正/);
   }
+});
+
+test('workspace and nested projects enforce their separate limits before reading any payload', async () => {
+  const writer = api();
+  const block = new Blob([new Uint8Array(1024 * 1024)]);
+  const image = new Blob(Array(256).fill(block));
+  const bad = fixture();
+  bad.blobs[1].blob = new Blob([image, 'x']);
+  await assert.rejects(writer.encode(bad), /バイナリ/);
+  const sizeLimit = new Blob(Array(12).fill(image));
+  assert.equal(sizeLimit.size, writer.LIMITS.archive);
+  await assert.rejects(writer.storeZip([{ name: 'one.zip', blob: sizeLimit }]), /3 GiB/, 'headers are included');
+  const over = new Blob([sizeLimit, 'x']);
+  await assert.rejects(writer.decode(over), /3 GiB/);
+  // A nested project larger than one image is allowed through preflight.
+  await assert.rejects(writer.storeZip([{ name: 'one.zip', blob: bad.blobs[1].blob }], {
+    onProgress() { throw new Error('passed preflight'); },
+  }), /passed preflight/);
+});
+
+test('storeZip composes nested Blobs with chunked CRC, UTF-8 names, path checks and cancellation', async () => {
+  const writer = api(), progress = [];
+  const inner = new Blob([new Uint8Array(8 * 1024 * 1024), 'abc']);
+  inner.arrayBuffer = () => { throw new Error('must not read whole inner ZIP'); };
+  const paths = [{ name: 'datasets/0001_切片.zip', blob: inner }, { name: '一覧.csv', blob: new Blob(['table']) }];
+  const blob = await writer.storeZip(paths, { onProgress(p) { progress.push([p.phase, p.completed, p.total]); } });
+  assert.deepEqual(progress, [['storeZip', 0, 2], ['storeZip', 1, 2], ['storeZip', 2, 2]]);
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer(), { checkCRC32: true });
+  assert.equal(Buffer.from(await zip.file(paths[0].name).async('uint8array')).subarray(-3).toString(), 'abc');
+  assert.equal(await zip.file('一覧.csv').async('string'), 'table');
+  await assert.rejects(writer.storeZip([{ name: '../file.zip', blob: inner }]), /パス/);
+  await assert.rejects(writer.storeZip([...paths, { name: '一覧.CSV', blob: inner }]), /重複/);
+  const controller = new AbortController();
+  await assert.rejects(writer.storeZip(paths, { signal: controller.signal, onProgress: () => controller.abort() }), { name: 'AbortError' });
+});
+
+test('stored imports list files without loading the ZIP and verify only the requested image', async () => {
+  const reader = api();
+  const archive = await reader.storeZip([
+    { name: 'manifest.json', blob: new Blob(['{"v":1}']) },
+    { name: 'images/', blob: new Blob() },
+    { name: 'images/緑.tif', blob: new Blob(['green']) },
+    { name: 'images/red.tif', blob: new Blob(['red image']) },
+  ]);
+  const bytes = Buffer.from(await archive.arrayBuffer());
+  const marker = bytes.indexOf('red image');
+  assert.ok(marker > 0);
+  bytes[marker] ^= 1;
+  const damaged = new Blob([bytes]);
+  damaged.arrayBuffer = () => { throw new Error('must not read whole ZIP'); };
+  const zip = await reader.openStoredZip(damaged);
+  assert.deepEqual(Array.from(zip.names), ['manifest.json', 'images/緑.tif', 'images/red.tif']);
+  const green = await zip.get('images/緑.tif');
+  assert.ok(green instanceof Blob);
+  assert.equal(await green.text(), 'green');
+  assert.equal(await (await zip.get('manifest.json')).text(), '{"v":1}');
+  await assert.rejects(zip.get('images/red.tif'), /CRC/);
+  await assert.rejects(zip.get('images/missing.tif'), /見つかりません/);
+  await assert.rejects(zip.get('../file'), /パス/);
+  await assert.rejects(zip.get(''), /パス/);
+});
+
+test('stored imports reject DEFLATE, unsafe filenames, duplicates, empty or truncated archives and aborts', async () => {
+  const reader = api(), input = new JSZip();
+  await assert.rejects(reader.openStoredZip(await zipBlob(input)), /ファイルがありません/);
+  input.file('red.tif', 'image');
+  await assert.rejects(reader.openStoredZip(await zipBlob(input, { compression: 'DEFLATE' })), /圧縮形式/);
+  const good = await zipBlob(input);
+  await assert.rejects(reader.openStoredZip(good.slice(0, -1)), /ZIP/);
+  const controller = new AbortController();
+  const zip = await reader.openStoredZip(good, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(zip.get('red.tif'), { name: 'AbortError' });
+  input.file('../escape', 'x', { createFolders: false });
+  await assert.rejects(reader.openStoredZip(await zipBlob(input)), /パス/);
+  input.remove('../escape');
+  input.file('RED.TIF', 'other');
+  await assert.rejects(reader.openStoredZip(await zipBlob(input)), /重複/);
 });
 
 test('workspace rejects ZIP encryption flags and symbolic links', async () => {
@@ -225,6 +308,25 @@ test('app package injects a matching workspace and safely encoded offline bootst
   assert.equal(context.window.ATLAS_OFFLINE_WORKSPACE_ID, 'workspace-test');
   assert.equal(context.window.ATLAS_OFFLINE.workspaceArchive, 'data/workspace.zip');
   assert.equal(zip.file('app/data/app-files.json'), null, 'launcher provides the canonical file manifest');
+});
+
+test('app and workspace round-trip with bounded reads, a DEFLATE template, and a fresh archive reader', async () => {
+  const input = fixture();
+  const workspace = await api().encode(input, { workspaceId: 'slice-check' });
+  workspace.arrayBuffer = () => { throw new Error('must not allocate whole workspace'); };
+  const app = await zipBlob(await unzip(await template()), { compression: 'DEFLATE' });
+  const result = await api().packageApp(app, workspace);
+  const checked = await JSZip.loadAsync(await result.arrayBuffer(), { checkCRC32: true });
+  assert.equal(await checked.file('runtime/node.exe').async('string'), 'runtime-test-bytes');
+  const nested = new Blob([await checked.file('app/data/workspace.zip').async('uint8array')]);
+  nested.arrayBuffer = workspace.arrayBuffer;
+  const restored = await api().decode(nested);
+  assert.equal(restored.manifest.workspaceId, 'slice-check');
+  assert.equal(restored.snapshot.blobs[1].blob.type, 'image/tiff');
+  assert.deepEqual(await restored.snapshot.blobs[1].blob.arrayBuffer(), await input.blobs[1].blob.arrayBuffer());
+  // External workspaces are always verified before packaging.
+  const damaged = await editManifest(await archive(), m => { m.blobs[0].sha256 = 'a'.repeat(64); });
+  await assert.rejects(api().packageApp(app, damaged), /SHA-256/);
 });
 
 test('app package rejects identity mismatch, unexpected root files, and an embedded workspace template', async () => {

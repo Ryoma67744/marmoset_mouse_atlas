@@ -46,6 +46,16 @@
         .picker-box.wide { width:min(680px,94vw); }
         .picker-item { padding:4px 6px; border-radius:4px; cursor:pointer; font-size:13px; }
         .picker-item:hover { background:#eff6ff; }
+        #immuno-batch-panel { width:min(940px,95vw); max-height:90vh; overflow:auto; margin:auto;
+            padding:18px; border:none; border-radius:10px; background:white; color:#1f2937; font-size:13px; }
+        #immuno-batch-panel::backdrop { background:rgba(15,23,42,.5); }
+        #immuno-batch-panel table { width:100%; border-collapse:collapse; font-size:12px; }
+        #immuno-batch-panel th, #immuno-batch-panel td { text-align:left; vertical-align:top; padding:7px;
+            border-bottom:1px solid #e5e7eb; overflow-wrap:anywhere; }
+        #immuno-batch-panel th { position:sticky; top:0; background:#eff6ff; white-space:nowrap; }
+        #immuno-batch-rows td:nth-child(3) { font-weight:600; white-space:nowrap; }
+        #immuno-batch-rows tr[data-status="done"] td:nth-child(3) { color:#047857; }
+        #immuno-batch-rows tr[data-status="hold"] td:nth-child(3) { color:#92400e; }
     </style>
 </head>
 <body class="text-gray-800">
@@ -179,6 +189,7 @@
                         </label>
                         <input type="file" id="zip-input" accept=".zip,application/zip" class="hidden">
                         <button class="btn" onclick="document.getElementById('zip-input').click()">ZIP を読み込む</button>
+                        <button id="immuno-batch-open" class="btn hidden" aria-haspopup="dialog">免染チャンネル一括追加</button>
                         <button id="new-folder" class="btn">+ フォルダ</button>
                         <button id="excel-export-all" class="btn btn-primary">全データをExcel一括出力</button>
                         <button id="restore-export-all" class="btn">全データを復元用ZIP一括出力</button>
@@ -191,7 +202,7 @@
                     </div>
                 </div>
                 <p id="offline-mode-label" class="hidden text-xs text-blue-800 mb-2">オフライン版：変更はこのブラウザに保存されます。別のPCへ持ち出す前に、更新後の一式を保存してください。</p>
-                <p class="text-xs text-gray-500 mb-3">アプリ付き出力には保存済みの全データ・ROI・画像・空フォルダを含みます。未保存の編集は先に保存してください。元のimzML／ibdは含まれません。初版はWindows x64向け、アプリ込みの非圧縮合計512 MiBまでです。</p>
+                <p class="text-xs text-gray-500 mb-3">アプリ付き出力には保存済みの全データ・ROI・画像・空フォルダを含みます。未保存の編集は先に保存してください。元のimzML／ibdは含まれません。Windows x64向け。アプリ込みの非圧縮合計は3 GiBまで、個別の画像・強度ファイルは256 MiBまでです。</p>
                 <div id="offline-panel" class="hidden mb-4 rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
                     <div class="flex items-start justify-between gap-3">
                         <p id="offline-status" class="text-xs whitespace-pre-wrap" role="status" aria-live="polite"></p>
@@ -235,12 +246,42 @@
         </footer>
     </div>
 
-    <script src="lib/version.js?v=2.54.0"></script>
+    <dialog id="immuno-batch-panel" aria-labelledby="immuno-batch-title">
+        <div class="flex items-center justify-between gap-2">
+            <h2 id="immuno-batch-title" class="font-bold text-base">免染チャンネル一括追加</h2>
+            <button id="immuno-batch-close" class="btn">閉じる</button>
+        </div>
+        <p class="my-3">専用ZIPを選ぶと、既存の合成画像と原本を照合します。分割版は .001 と .002 の2ファイルを一緒に選んでください。照合中は登録されません。
+            SHA-256が一意に一致した切片だけにチャンネルを追加します。保留・登録済みの切片は変更しません。</p>
+        <div class="flex flex-wrap items-center gap-2">
+            <input type="file" id="immuno-batch-file" aria-label="免染チャンネル専用ZIP" multiple accept=".zip,.001,.002,application/zip" class="max-w-full">
+            <button id="immuno-batch-retry" class="btn" disabled>再照合</button>
+            <button id="immuno-batch-cancel" class="btn btn-danger hidden">中止</button>
+        </div>
+        <p id="immuno-batch-status" class="my-3 whitespace-pre-wrap break-words" role="status" aria-live="polite"></p>
+        <div id="immuno-batch-results" class="hidden">
+            <p id="immuno-batch-summary" class="mb-2 font-medium break-words"></p>
+            <div style="max-height:40vh; overflow:auto">
+                <table aria-label="切片ごとの照合結果">
+                    <thead><tr><th>切片</th><th>撮影組</th><th>判定</th><th>更新後ZIP (MiB)</th><th>備考</th></tr></thead>
+                    <tbody id="immuno-batch-rows"></tbody>
+                </table>
+            </div>
+            <p class="my-3">登録ボタンを押すとクラウドに反映します。先行登録の結果を確認してから残りを登録してください。</p>
+            <div class="flex flex-wrap gap-2">
+                <button id="immuno-batch-pilot" class="btn btn-primary" disabled>先行3件を登録</button>
+                <button id="immuno-batch-apply" class="btn btn-primary" disabled>残りを登録</button>
+                <button id="immuno-batch-save" class="btn" disabled>照合結果を保存</button>
+            </div>
+        </div>
+    </dialog>
+
+    <script src="lib/version.js?v=2.55.0"></script>
     <script src="lib/offline-config.js"></script>
-    <script src="lib/storage.js?v=2.54.0"></script>
-    <script src="lib/offline-workspace.js"></script>
+    <script src="lib/storage.js?v=2.55.0"></script>
+    <script src="lib/offline-workspace.js?v=2.55.0"></script>
     <script src="lib/offline-prepare.js"></script>
-    <script src="lib/offline-ui.js"></script>
+    <script src="lib/offline-ui.js?v=2.55.0"></script>
     <script src="lib/series-import.js"></script>
     <script src="lib/otsu.js"></script>
     <script src="lib/align.js"></script>
@@ -251,17 +292,18 @@
     <script src="lib/normalization-ui.js"></script>
     <script src="lib/ingest.js"></script>
     <script src="lib/imzml.js"></script>
-    <script src="lib/zipio.js?v=2.54.0"></script>
+    <script src="lib/zipio.js?v=2.55.0"></script>
     <script src="lib/excelio.js"></script>
     <script src="lib/cloud-config.js"></script>
     <script src="lib/cloud.js"></script>
     <script src="lib/project-sync.js"></script>
+    <script src="lib/immuno-batch.js?v=2.55.0"></script>
     <script src="lib/section-navigation.js?v=2.51.0"></script>
     <script src="lib/section-display.js"></script>
     <script src="lib/section-edge-mask.js"></script>
     <script src="lib/stack3d-high-value-mask.js?v=2.44.0"></script>
     <script src="lib/stack3d.js?v=2.51.0"></script>
-    <script src="lib/section-gallery-data.js?v=2.54.0"></script>
+    <script src="lib/section-gallery-data.js?v=2.55.0"></script>
     <script src="lib/section-gallery.js?v=2.37.1"></script>
     <script>
     (function () {
@@ -2391,7 +2433,8 @@
             a.download = filename;
             document.body.appendChild(a);
             a.click();
-            setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), blob.size >= 256 * 1024 * 1024 ? 60000 : 1000);
         }
 
         // ---- 全登録データの一括出力 (Excel / 復元用 ZIP) --------------------
@@ -2609,7 +2652,8 @@
 
             try {
                 if (typeof window.JSZip !== 'function' || !window.ZipIO ||
-                    typeof ZipIO.exportProject !== 'function') {
+                    typeof ZipIO.exportProject !== 'function' ||
+                    (restore && typeof window.OfflineWorkspace?.storeZip !== 'function')) {
                     throw new Error('ZIP 出力モジュールを読み込めませんでした。ページを再読み込みしてください。');
                 }
                 if (!restore && (!window.ExcelIO || typeof ExcelIO.buildProjectXlsx !== 'function' ||
@@ -2644,7 +2688,7 @@
                 const proceed = confirm(
                     `すべてのフォルダにある ${projects.length} 件を一括出力します。\n\n` +
                     (restore ?
-                    '・1 件につき 1 つの復元用 ZIP を作成し、まとめてダウンロードします。\n' +
+                    '・1 件につき 1 つの復元用 ZIP を作成し、まとめてダウンロードします（合計上限 3 GiB）。\n' +
                     '・MSI 生強度 CSV、登録画像 (HE・Atlas・免疫染色)、ROI、位置合わせ、補正・表示設定を含みます。\n' +
                     '・取得できないデータや編集が競合するデータはスキップし、成功分を自動ダウンロードします。\n' +
                     '・登録済みの生値や画像が欠けているデータもスキップし、対象と理由を _Restore_Export_Index.json に記録します。\n' +
@@ -2663,7 +2707,13 @@
                     return;
                 }
 
-                const zip = new JSZip();
+                // 画像入りの個別 ZIP を全件 ArrayBuffer に展開せず、Blob のまままとめる。
+                const restoreFiles = [];
+                const excelZip = restore ? null : new JSZip();
+                function addFile(name, data) {
+                    if (restore) restoreFiles.push({ name, blob: data instanceof Blob ? data : new Blob([data]) });
+                    else excelZip.file(name, data, { binary: true, compression: 'STORE' });
+                }
                 const records = [];
                 const usedNames = new Set();
                 const exportedAt = archiveDate.toISOString();
@@ -2705,7 +2755,7 @@
                             const name = ZipIO.safeName(project.displayName || project.id).slice(0, 100);
                             const archivePath = 'datasets/' + String(i + 1).padStart(4, '0') + '_' + name + '.zip';
                             const projectBlob = await ZipIO.exportProject(project, { storage: ProjectStorage }, { strict: true });
-                            zip.file(archivePath, await projectBlob.arrayBuffer(), { binary: true, compression: 'STORE' });
+                            addFile(archivePath, projectBlob);
                             records.push(Object.assign(base, { status: 'success', archivePath }));
                         } else {
                             const workbookName = ExcelIO.makeUniqueWorkbookName(project, i + 1, usedNames);
@@ -2717,7 +2767,7 @@
                             });
                             const warnings = Array.isArray(result.warnings) ? result.warnings.map(String) :
                                 (result.warnings ? [String(result.warnings)] : []);
-                            zip.file(workbookPath, result.bytes, { binary: true, compression: 'STORE' });
+                            addFile(workbookPath, result.bytes);
                             records.push(Object.assign(base, {
                                 status: warnings.length ? 'warning' : 'success',
                                 workbookPath: workbookPath,
@@ -2805,7 +2855,7 @@
                         cancelRequested ? 'キャンセル要求時点で全対象を処理済みです。確認後に出力しました。' : '',
                 };
                 if (restore) {
-                    zip.file(indexFilename, JSON.stringify(Object.assign({
+                    addFile(indexFilename, JSON.stringify(Object.assign({
                         format: 'marmoset-atlas-restore-batch-index', version: 1,
                         records: records.map(record => ({
                             sequence: record.sequence, projectId: record.projectId,
@@ -2814,7 +2864,7 @@
                             moleculeNames: record.moleculeNames, error: record.error || '',
                         })),
                     }, exportMetadata), null, 2));
-                    zip.file('README.txt',
+                    addFile('README.txt',
                         '復元用 ZIP 一括出力\n\n' +
                         `成功 ${successCount} 件 / 未出力 ${errorCount} 件\n\n` +
                         '復元手順:\n1. この外側の ZIP を展開します。\n' +
@@ -2826,19 +2876,19 @@
                         'データごとの出力結果と未出力の理由は _Restore_Export_Index.json を確認してください。\n');
                 } else {
                     const indexResult = await ExcelIO.buildIndexXlsx(records, exportMetadata);
-                    zip.file(indexFilename, indexResult.bytes,
-                        { binary: true, compression: 'STORE' });
+                    addFile(indexFilename, indexResult.bytes);
                 }
 
                 setExcelBatchUi('1 つの ZIP にまとめています…', 0.9, {});
-                const blob = await zip.generateAsync({
-                    type: 'blob',
-                    compression: 'STORE',
-                    streamFiles: true,
-                }, meta => {
-                    setExcelBatchUi(`1 つの ZIP にまとめています… ${Math.round(meta.percent)}%`,
-                        0.9 + (meta.percent / 100) * 0.1, {});
-                });
+                const packingProgress = percent =>
+                    setExcelBatchUi(`1 つの ZIP にまとめています… ${Math.round(percent)}%`,
+                        0.9 + (percent / 100) * 0.1, {});
+                const blob = restore
+                    ? await OfflineWorkspace.storeZip(restoreFiles, {
+                        onProgress: ({ completed, total }) => packingProgress(100 * completed / total),
+                    })
+                    : await excelZip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true },
+                        meta => packingProgress(meta.percent));
                 const filename = plannedFilename;
                 downloadBlob(blob, filename);
                 setExcelBatchUi(
@@ -2965,6 +3015,7 @@
         function paintCloudChip() {
             const chip = document.getElementById('cloud-chip');
             const out = document.getElementById('cloud-signout');
+            document.getElementById('immuno-batch-open').classList.toggle('hidden', !cloudOn() || !Cloud.signedIn());
             if (!cloudOn()) { chip.classList.add('hidden'); out.classList.add('hidden'); return; }
             chip.classList.remove('hidden');
             const set = (text, cls) => {
@@ -2980,6 +3031,136 @@
             if (cloudOffline) set(cloudErrorText || 'クラウド未接続', 'bg-red-50 text-red-700 border-red-300');
             else set('クラウド接続中', 'bg-green-50 text-green-700 border-green-300');
         }
+
+        // A modal keeps other Master operations unavailable between the preview
+        // and both write stages. No plan or input ZIP survives closing it.
+        (function initImmunoBatch() {
+            const el = id => document.getElementById('immuno-batch-' + id);
+            const dialog = el('panel'), file = el('file'), status = el('status');
+            const names = { ready: '登録可能', done: '登録済み', hold: '保留' };
+            let plan = null, active = null, pilotDone = false, needsPreview = true;
+            const count = value => plan?.rows.filter(row => row.status === value).length || 0;
+            function report(text, error = false) {
+                status.textContent = text;
+                status.style.color = error ? '#b91c1c' : '#1e40af';
+            }
+            function buttons() {
+                const ready = count('ready');
+                const allow = !!ready && !active && !needsPreview && cloudOn() && Cloud.signedIn();
+                file.disabled = el('close').disabled = !!active;
+                el('retry').disabled = !!active || !file.files.length;
+                el('cancel').classList.toggle('hidden', !active);
+                el('cancel').disabled = !active || active.signal.aborted;
+                el('pilot').textContent = '先行' + Math.min(3, ready || 3) + '件を登録';
+                el('pilot').disabled = !allow || pilotDone;
+                el('pilot').classList.toggle('hidden', pilotDone || !ready);
+                el('apply').disabled = !allow || !pilotDone;
+                el('apply').classList.toggle('hidden', !pilotDone || !ready);
+                el('save').disabled = !!active || !plan;
+            }
+            function display() {
+                el('results').classList.toggle('hidden', !plan);
+                el('rows').replaceChildren();
+                el('summary').textContent = plan ? plan.labels.join(' / ') + '　' +
+                    Object.entries(names).map(([key, name]) => name + ' ' + count(key) + '件').join('　') : '';
+                for (const row of plan?.rows || []) {
+                    const tr = document.createElement('tr');
+                    tr.dataset.status = row.status;
+                    const size = row.bytes > 0 ? (row.bytes / 1048576).toFixed(2) : '—';
+                    for (const text of [row.name, row.source || '—', names[row.status], size, row.reason]) {
+                        const td = document.createElement('td');
+                        td.textContent = text || '';
+                        tr.appendChild(td);
+                    }
+                    el('rows').appendChild(tr);
+                }
+                buttons();
+            }
+            function reset() {
+                plan = null; pilotDone = false; needsPreview = true;
+                file.value = ''; report(''); display();
+            }
+            async function run(stage) {
+                if (active || !dialog.open || !file.files.length) return;
+                const preview = stage === 'preview', pilot = stage === 'pilot';
+                if (!preview && (needsPreview || !count('ready') || pilot === pilotDone)) return;
+                if (!cloudOn() || !Cloud.signedIn()) {
+                    needsPreview = true; buttons(); report('クラウドへの再ログインが必要です。', true); return;
+                }
+                if (preview) { plan = null; pilotDone = false; }
+                needsPreview = true;
+                active = new AbortController();
+                const { signal } = active;
+                const onProgress = text => { if (!signal.aborted) report(text); };
+                display();
+                report(preview ? '照合しています…' : 'クラウドに登録しています…');
+                try {
+                    if (!window.ImmunoBatch) throw new Error('画面を再読み込みしてください。');
+                    if (preview) {
+                        const parts = Array.from(file.files).sort((a,b) => a.name.localeCompare(b.name));
+                        const single = parts.length === 1 && /\.zip$/i.test(parts[0].name);
+                        const pair = parts.length === 2 && /\.zip\.001$/i.test(parts[0].name) &&
+                            parts[0].name.slice(0,-1)+'2' === parts[1].name;
+                        if (!single && !pair) throw new Error('専用ZIPを1つ、または同じ名前の .001 と .002 を両方選んでください。');
+                        const source = single ? parts[0] : new Blob(parts, {type:'application/zip'});
+                        plan = await ImmunoBatch.preview(source, { onProgress, signal, pendingFolderChanges: readFolderChanges });
+                    } else {
+                        await ImmunoBatch.apply(plan, { pilot, onProgress, signal });
+                    }
+                    signal.throwIfAborted();
+                    if (pilot) pilotDone = true;
+                    needsPreview = false;
+                    report(preview ? '照合が完了しました。切片と撮影組をご確認ください。' :
+                        pilot && count('ready') ? '先行登録が完了しました。結果を確認後、残りを登録できます。' :
+                        '登録可能な切片の処理が完了しました。');
+                } catch (error) {
+                    report((signal.aborted || error.name === 'AbortError' ? '処理を中止しました。' : error.message) +
+                        (preview ? ' ファイルを確認して再照合してください。' : ' 反映済みの切片を含め、再照合してから続けてください。'), true);
+                } finally {
+                    if (!preview && cloudOn() && Cloud.signedIn()) {
+                        // Refresh the index even after a partial write, without scheduling folder writes.
+                        try { await reload(); render(); paintCloudChip(); }
+                        catch (_) { needsPreview = true; report(status.textContent + ' 一覧を取得できません。再照合してください。', true); }
+                    }
+                    active = null;
+                    if (!dialog.open || !Cloud.signedIn()) reset();
+                    else display();
+                }
+            }
+            el('open').addEventListener('click', () => {
+                if (active || dialog.open || !cloudOn() || !Cloud.signedIn()) return;
+                if (excelBatchBusy || normalizationBusy || deletionBusy || folderSyncUiBusy ||
+                    document.getElementById('registration-fields').inert) {
+                    showError('ほかの処理が完了してから免染チャンネルを追加してください。'); return;
+                }
+                reset(); dialog.showModal();
+            });
+            file.addEventListener('change', () => file.files.length ? run('preview') : reset());
+            el('retry').addEventListener('click', () => run('preview'));
+            el('pilot').addEventListener('click', () => run('pilot'));
+            el('apply').addEventListener('click', () => run('remaining'));
+            el('cancel').addEventListener('click', () => {
+                active?.abort(); buttons(); report('中止しています。処理の終了までお待ちください。');
+            });
+            el('save').addEventListener('click', () => {
+                if (!plan || active) return;
+                // Do not serialize the input archive, local cache or cloud session.
+                const fields = ['id', 'name', 'source', 'status', 'reason', 'bytes',
+                    'overlay', 'originalSha256', 'savedSha256', 'revision', 'newRevision'];
+                const rows = plan.rows.map(row => Object.fromEntries(fields.map(key => [key, row[key]])));
+                const exportedAt = new Date().toISOString();
+                const json = JSON.stringify({ exportedAt, labels: plan.labels, rows }, null, 2);
+                downloadBlob(new Blob([json], { type: 'application/json' }),
+                    'immuno-check-' + exportedAt.replace(/[:.]/g, '-') + '.json');
+            });
+            el('close').addEventListener('click', () => { if (!active) dialog.close(); });
+            dialog.addEventListener('cancel', event => { if (active) event.preventDefault(); });
+            dialog.addEventListener('close', reset);
+            window.Cloud?.subscribeSessionChanges?.(({ signedIn }) => {
+                if (!signedIn && dialog.open) { active?.abort(); dialog.close(); }
+                paintCloudChip();
+            });
+        })();
 
         // ---- 一覧の合流 ------------------------------------------------------
         /**
