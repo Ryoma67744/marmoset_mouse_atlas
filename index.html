@@ -251,10 +251,10 @@
             <h2 id="immuno-batch-title" class="font-bold text-base">免染チャンネル一括追加</h2>
             <button id="immuno-batch-close" class="btn">閉じる</button>
         </div>
-        <p class="my-3">専用ZIPを1つ選ぶと、既存の合成画像と原本を照合します。照合中は登録されません。
+        <p class="my-3">専用ZIPを選ぶと、既存の合成画像と原本を照合します。分割版は .001 と .002 の2ファイルを一緒に選んでください。照合中は登録されません。
             SHA-256が一意に一致した切片だけにチャンネルを追加します。保留・登録済みの切片は変更しません。</p>
         <div class="flex flex-wrap items-center gap-2">
-            <input type="file" id="immuno-batch-file" aria-label="免染チャンネル専用ZIP" accept=".zip,application/zip" class="max-w-full">
+            <input type="file" id="immuno-batch-file" aria-label="免染チャンネル専用ZIP" multiple accept=".zip,.001,.002,application/zip" class="max-w-full">
             <button id="immuno-batch-retry" class="btn" disabled>再照合</button>
             <button id="immuno-batch-cancel" class="btn btn-danger hidden">中止</button>
         </div>
@@ -3097,7 +3097,13 @@
                 try {
                     if (!window.ImmunoBatch) throw new Error('画面を再読み込みしてください。');
                     if (preview) {
-                        plan = await ImmunoBatch.preview(file.files[0], { onProgress, signal, pendingFolderChanges: readFolderChanges });
+                        const parts = Array.from(file.files).sort((a,b) => a.name.localeCompare(b.name));
+                        const single = parts.length === 1 && /\.zip$/i.test(parts[0].name);
+                        const pair = parts.length === 2 && /\.zip\.001$/i.test(parts[0].name) &&
+                            parts[0].name.slice(0,-1)+'2' === parts[1].name;
+                        if (!single && !pair) throw new Error('専用ZIPを1つ、または同じ名前の .001 と .002 を両方選んでください。');
+                        const source = single ? parts[0] : new Blob(parts, {type:'application/zip'});
+                        plan = await ImmunoBatch.preview(source, { onProgress, signal, pendingFolderChanges: readFolderChanges });
                     } else {
                         await ImmunoBatch.apply(plan, { pilot, onProgress, signal });
                     }

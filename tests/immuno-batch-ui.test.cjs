@@ -27,6 +27,7 @@ async function setup(t, cloud = true) {
         async preview(file, { onProgress, signal, pendingFolderChanges }) {
           if (typeof pendingFolderChanges !== 'function') throw Error('Missing folder guard');
           calls.push('preview');
+          if (!file.name) window.joined = await file.text();
           onProgress('照合中');
           if (file.name === 'slow.zip') return new Promise((_, reject) => {
             signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -113,4 +114,20 @@ test('Master stops an immuno preview and requires a fresh check after a conflict
 test('Master hides immuno batch controls in local mode', { timeout: 60000 }, async t => {
   const { page } = await setup(t, false);
   assert.equal(await page.locator('#immuno-batch-open').isVisible(), false);
+});
+
+test('Master only joins a complete matching pair in suffix order before the preview', {timeout:60000}, async t => {
+  const { page } = await setup(t);
+  await page.click('#immuno-batch-open');
+  const part = (name, byte) => ({ ...archive(name), buffer: Buffer.from(byte) });
+  const first = part('batch.zip.001','A'), second = part('batch.zip.002','B');
+  for (const files of [[first], [part('different.zip.001','C'), second]]) {
+    await page.setInputFiles('#immuno-batch-file',files);
+    await page.locator('#immuno-batch-status').filter({ hasText:'両方' }).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+  }
+  await page.setInputFiles('#immuno-batch-file',[second,first]);
+  await page.locator('#immuno-batch-pilot:enabled').waitFor();
+  assert.equal(await page.evaluate(()=>window.joined),'AB');
+  assert.deepEqual(await page.evaluate(()=>window.calls),['preview']);
 });
