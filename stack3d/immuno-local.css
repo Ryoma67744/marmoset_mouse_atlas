@@ -1,10 +1,17 @@
 /* All paired controls remain scoped to the IF dialog. Changing layout does
    not move, resize, or clear the canvases of the separate MSI application. */
 #if3d:not(.if3-local) .if3-pair-only,
-#if3d.if3-local .if3-original,
-#if3d.if3-local .if3-range { display:none; }
-#if3d.if3-local { width:min(1880px,97vw); }
-#if3d.if3-local #if3d-body { grid-template-columns:minmax(0,1fr) clamp(328px,22%,400px); }
+#if3d.if3-local .if3-solo,
+#if3d.if3-overview .if3-original,
+#if3d.if3-overview .if3-range { display:none; }
+#if3d.if3-overview { width:97vw; }
+#if3d.if3-overview #if3d-body { grid-template-columns:minmax(0,1fr) clamp(328px,22%,400px); }
+#if3d.if3-overview:not(.if3-local) #if3d-canvas { border-radius:8px; background:#060d17; }
+#if3d.if3-overview #if3d-toggle-mip { flex:none; white-space:nowrap; }
+#if3d #if3d-toggle-mip[aria-expanded=true] { background:#1b293b; border-color:#507381; }
+#if3d.if3-overview .if3-scene > .if3-row:first-child { margin-top:2px; }
+#if3d.if3-overview #if3d-mode { max-width:174px; }
+#if3d .if3-settings .if3-solo { color:#b1c3d7; }
 #if3d.if3-local .if3-main {
   --gap:10px;
   flex:1 0 265px;
@@ -36,7 +43,7 @@
 #if3d .if3-settings input[type=number] { width:54px; }
 #if3d .if3-settings select { max-width:140px; }
 #if3d .if3-settings h3 { margin-top:12px; padding-top:11px; }
-#if3d .if3-settings h3:first-child { margin-top:0; padding:0; }
+#if3d .if3-settings > h3:first-child { margin-top:0; padding:0; }
 #if3d .if3-settings button[aria-pressed=true] { background:#174438; color:#abebd8; border-color:#377764; }
 #if3d-local-box { display:block; width:100%; height:clamp(144px,21vh,240px); cursor:crosshair; touch-action:none; border-radius:6px; background:#000; }
 #if3d-local-range { color:#ffd191; font-size:12px; margin-bottom:7px; font-variant-numeric:tabular-nums; }

@@ -7,7 +7,7 @@ const utif = require.resolve('utif/UTIF.js');
 
 // These synthetic channels peak on different slices. The held TIFFs are valid,
 // brighter than every other file and must never contribute to a projection.
-async function fixture(t, master = false) {
+async function fixture(t, master = false, beforeOpen) {
   const h = await startBrowserHarness();
   t.after(() => h.close());
   const { page, baseURL } = h;
@@ -52,8 +52,11 @@ async function fixture(t, master = false) {
     contentType:'application/javascript', body:'window.CLOUD_CONFIG = {};'
   }));
   await page.goto(baseURL + (master ? '/index.html' : '/stack3d/index.html') + '?series=mouse_tissue_1set');
+  if (beforeOpen) await page.evaluate(beforeOpen);
   await page.locator(master ? '#open-immuno3d' : '#if3d-open').click();
   const el = id => page.locator('#if3d-' + id);
+  await el('slice').waitFor();
+  assert.equal(await el('slice').inputValue(), '31');
   await el('slice').selectOption('25');
   await page.locator('#if3d-inspect:enabled').waitFor();
   const ready = () => page.locator('#if3d-local-state[data-state=ready]').waitFor();
@@ -70,9 +73,87 @@ async function fixture(t, master = false) {
   return { page, el, ready, download, finish };
 }
 
+test('the full nonlinear stack opens alone and closing an in-flight MIP frees the canvas and stops reads',
+  { timeout:60000 }, async t => {
+    const { page, el, ready, download, finish } = await fixture(t, false, () => {
+      // Track projection-only reads independently of the normal TIFF inspector.
+      const { load } = ImmunoStack;
+      window.projections = [];
+      window.ImmunoStack = { ...ImmunoStack, async load(...args) {
+        const stack = await load(...args);
+        const { readLocal } = stack;
+        stack.readLocal = async (slice, keys, signal) => {
+          projections.push(signal);
+          if (projections.length === 1) {
+            await new Promise(resolve => signal.addEventListener('abort', resolve, { once:true }));
+            throw new DOMException('Cancelled', 'AbortError');
+          }
+          return readLocal(slice, keys, signal);
+        };
+        return stack;
+      } };
+    });
+    const toggle = el('toggle-mip');
+    const settings = async () => JSON.parse(await download('export'));
+    const width = async () => (await el('canvas').boundingBox()).width;
+    assert.equal(await el('mode').inputValue(), 'overview');
+    assert.equal(await el('local-channel').inputValue(), 'R');
+    assert.ok(await el('local-enhance').isChecked());
+    assert.equal(await el('mip').count(), 0);
+    assert.equal(await el('local-box').count(), 0);
+    const fullWidth = await width();
+    assert.ok(fullWidth > page.viewportSize().width * 0.6);
+    await el('canvas').press('ArrowRight');
+    await el('canvas').press('+');
+    await el('local-channel').selectOption('G');
+    const full = await settings();
+    assert.equal(full.version, 5);
+    assert.equal(full.mode, 'overview');
+    assert.equal(full.local.channel, 'G');
+    assert.ok(full.local.camera.zoom > 1);
+    assert.equal(await page.evaluate(() => projections.length), 0);
+    await toggle.click();
+    await page.waitForFunction(() => projections.length > 0);
+    assert.equal(await toggle.textContent(), '局所MIPを閉じる');
+    assert.ok(await width() < fullWidth * 0.6);
+    assert.equal(await el('local-channel').inputValue(), 'G');
+    assert.ok(await el('png').isDisabled());
+    await toggle.click();
+    assert.ok(await page.evaluate(() => projections[0].aborted));
+    assert.equal(await width(), fullWidth);
+    for (const id of ['mip', 'local-box', 'local-range', 'local-gray']) assert.ok(await el(id).isHidden());
+    assert.ok(await el('png').isEnabled());
+    const png = await download('png');
+    assert.deepEqual([...png.subarray(0,8)], [137,80,78,71,13,10,26,10]);
+    assert.deepEqual((await settings()).local, full.local);
+    assert.equal(await page.evaluate(() => projections.length), 1);
+    await el('strip').getByRole('button', { name:'Slice 25', exact:true }).click();
+    await toggle.click();
+    await ready();
+    assert.equal(await el('local-center').inputValue(), '25');
+    await el('local-one').click();
+    await ready();
+    await el('close').click();
+    await page.locator('#if3d-open').click();
+    await toggle.waitFor();
+    assert.equal(await toggle.textContent(), '局所MIPを開く');
+    assert.equal(await el('mip').count(), 0);
+    assert.equal((await settings()).local.radius, 0);
+    await el('local-channel').selectOption('R');
+    await el('file').setInputFiles({
+      name:'overview.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(full))
+    });
+    await page.waitForFunction(() => document.querySelector('#if3d-local-channel').value === 'G');
+    assert.deepEqual(await settings(), full);
+    assert.equal(await el('mip').count(), 0);
+    await finish();
+  });
+
 test('local projection traces native maxima, preserves the statistical subset and round-trips the camera and box',
   { timeout:90000 }, async t => {
     const { page, el, ready, download, finish } = await fixture(t);
+    await el('mode').selectOption('planes');
+    await el('slice').selectOption('25');
     await el('single').click();
     async function stats() {
       await el('stats').click();
@@ -83,7 +164,8 @@ test('local projection traces native maxima, preserves the statistical subset an
     const before = await stats();
     assert.equal(before.length, 3);
     assert.ok(before.every(text => text.includes('Slice 25')));
-    await el('mode').selectOption('local');
+    await el('mode').selectOption('overview');
+    await el('toggle-mip').click();
     await ready();
     assert.equal(await el('local-center').inputValue(), '31');
     assert.equal(await el('local-channel').inputValue(), 'R');
@@ -163,6 +245,12 @@ test('local projection traces native maxima, preserves the statistical subset an
     assert.equal(saved.local.gray, false);
     assert.equal(saved.local.enhance, false);
     assert.deepEqual(await stats(), before);
+    await el('toggle-mip').click();
+    assert.deepEqual(JSON.parse(await download('export')).local, saved.local);
+    assert.deepEqual(await stats(), before);
+    await el('toggle-mip').click();
+    await ready();
+    assert.deepEqual(JSON.parse(await download('export')), saved);
     await el('local-clear').click();
     await el('mode').selectOption('planes');
     assert.equal(await el('mip').isVisible(), false);
@@ -183,7 +271,7 @@ test('Master local projection blocks a partial native result, retries and discar
       window.dropLocal = true;
       ProjectStorage.getBlob = id => window.dropLocal && id === failed ? null : get(id);
     });
-    await el('mode').selectOption('local');
+    await el('toggle-mip').click();
     await page.locator('#if3d-local-state[data-state=error]').waitFor();
     assert.match(await el('local-state').textContent(), /33/);
     assert.ok(await el('png').isDisabled());

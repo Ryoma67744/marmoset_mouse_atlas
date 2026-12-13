@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const scope = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/immuno-mip.js'), 'utf8'), scope);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../stack3d/immuno-renderer.js'), 'utf8'), scope);
 const { create, paintPreview, releasePreview } = scope.ImmunoRenderer;
 
@@ -106,6 +107,42 @@ test('transfer keeps weak fractional means, handles mixtures and never changes t
   assert.equal(first.width, 0);
   assert.deepEqual([...h.tiles[1].ctx.output.data.slice(12,16)], [255,0,10,255]);
   assert.deepEqual(s, snapshot);
+  app.destroy();
+});
+
+test('overview uses the same 256-level transfer as the paired stack without drawing its observation box', () => {
+  const h = harness(), app = create(h.main);
+  const s = sample(31), o = s.overview = raster(16, 16, 0);
+  for (const frame of Object.values(o.frames)) frame.values = Uint8Array.from({length:256}, (_,i) => i);
+  const before = structuredClone(s);
+  let outlines = 0;
+  h.ctx.closePath = () => outlines++;
+  const settings = { ...options(), mode:'overview', selectedN:31,
+    local:{ channel:'R', center:31, radius:2, enhance:true, box:{ x:0, y:0, w:1, h:1 } } };
+  for (const channel of ['R', 'G', 'B']) {
+    Object.assign(settings.local, { channel, enhance:true });
+    settings.mode = 'overview';
+    outlines = 0;
+    app.render([s], settings); app.reset(); h.flush();
+    const tile = h.ctx.calls[0].source;
+    const pixels = tile.ctx.output.data;
+    assert.deepEqual([...pixels], [...scope.ImmunoMIP.lut(channel)]);
+    for (let i=0; i<256; i++) assert.equal(pixels[4*i+3] > 0, i > 0);
+    assert.equal(outlines, 0);
+    const camera = app.camera();
+    settings.mode = 'local';
+    app.render([s], settings); h.flush();
+    assert.equal(outlines, 1);
+    assert.equal(h.ctx.calls[0].source, tile);
+    assert.deepEqual(app.camera(), camera);
+    settings.mode = 'overview';
+    settings.local.enhance = false;
+    app.render([s], settings); h.flush();
+    assert.equal(outlines, 1);
+    const linear = h.ctx.calls[0].source.ctx.output.data;
+    for (let i=0; i<256; i++) assert.equal(linear[4*i+3], i);
+  }
+  assert.deepEqual(s, before);
   app.destroy();
 });
 

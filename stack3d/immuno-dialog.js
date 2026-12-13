@@ -15,7 +15,8 @@
     '<div id="if3d-loading"><progress id="if3d-progress"></progress><p id="if3d-message"></p></div>',
     '<div id="if3d-body" hidden>',
     '<div class="if3-scene"><div class="if3-row">',
-    '<select id="if3d-mode" aria-label="免染の描画方式"><option value="planes">TIFF 切片画像</option><option value="local">全体3D＋ROI拡大</option><option value="points">点群（32 × 32 平均）</option></select>',
+    '<select id="if3d-mode" aria-label="免染の描画方式"><option value="overview">全体3D（非線形）</option><option value="planes">TIFF 切片画像</option><option value="points">点群（32 × 32 平均）</option></select>',
+    '<button id="if3d-toggle-mip" class="if3-primary" aria-expanded="false">局所MIPを開く</button>',
     '<button id="if3d-default">視点リセット</button><button id="if3d-front">正面</button>',
     '<button id="if3d-stats" class="if3-primary">原画素の統計・箱ひげ図</button>',
     '<button id="if3d-png">PNG保存</button></div>',
@@ -30,6 +31,13 @@
     '<details id="if3d-diagnostics" hidden><summary id="if3d-summary"></summary><div id="if3d-errors"></div></details>',
     '</div>',
     '<div class="if3-sidebar">',
+    '<div class="if3-settings" id="if3d-settings">',
+    '<h3>全体3D <span>原画素 0〜255</span></h3>',
+    '<div class="if3-row"><label for="if3d-local-channel">主染色</label>',
+    '<select id="if3d-local-channel"><option value="G">TH　緑</option><option value="R">TPH2　赤</option><option value="B">Hoechst　青</option></select>',
+    '<label><input id="if3d-local-enhance" type="checkbox"> 濃淡を強調</label></div>',
+    '<p class="if3-solo">弱い信号ほど透けます。強調を外すと信号の強さに比例します。統計には0を含む原画素値を使います。</p>',
+    '<p id="if3d-local-stats"></p></div>',
     '<div class="if3-original"><h3>染色と強度 <span>8 bit ・ 0〜255</span></h3>',
     '<div class="if3-channel"><span>表示色</span><span></span><span>表示上限</span><span>3D不透明度</span></div>',
     channelRows,
@@ -83,11 +91,12 @@
     let view, slices, scene, preview, resize, frame, active = true;
     let local, inspectedN, previousCamera;
     const paired = () => view?.mode === 'local';
+    const overview = () => view?.mode === 'overview' || paired();
     let stack, selected, nativeError, exportTask, request = 0;
     const visible = () => slices.filter(s => !view.hidden.has(s.n));
     const proposed = new Map(), choices = new Map();
     // Browsing a local maximum never changes the analysis selection or visibility.
-    const current = () => slices.find(s => s.n === (paired() ? inspectedN : view.selectedN));
+    const current = () => slices.find(s => s.n === (overview() ? inspectedN : view.selectedN));
     function alertUser(message) {
       $('alert').hidden = !message; $('alert').textContent = message || '';
     }
@@ -177,15 +186,16 @@
       if (!active || !scene) return;
       const shown = visible();
       $('csv').hidden = view.mode !== 'points';
-      scene.render(paired() ? slices : shown, view);
-      if (paired()) local.render(view, shown);
-      preview = ImmunoRenderer.paintPreview($('preview'), current(), paired() ? local.previewSettings(view) : view);
+      scene.render(overview() ? slices : shown, view);
+      if (paired()) local.render(view);
+      preview = ImmunoRenderer.paintPreview($('preview'), current(), overview() ? ImmunoLocal.previewSettings(view) : view);
       previewInfo();
-      $('legend').textContent = paired() ? local.legend() : stains.filter(([k]) => view.channels[k].enabled).map(([k,label]) => {
+      const gray = paired() && view.local.gray && view.local.channel !== 'B';
+      $('legend').textContent = overview() ? ImmunoLocal.legend(view.local, gray) : stains.filter(([k]) => view.channels[k].enabled).map(([k,label]) => {
         const c = view.channels[k];
         return label + ' 0–' + c.high;
       }).join('　');
-      $('status').textContent = paired() ? '全体 ' + slices.length + '切片　·　統計 ' + shown.length + '枚' :
+      $('status').textContent = overview() ? '全体 ' + slices.length + '切片　·　統計 ' + shown.length + '枚' :
         slices.length + '切片　·　表示 ' + shown.length + '枚';
     }
     function redraw() {
@@ -197,6 +207,11 @@
       if (selected !== s) loadNative(s);
       $('slice').value = String(s.n);
       const shown = visible();
+      if (overview()) {
+        $('mode').options[0].textContent = view.local.enhance ? '全体3D（非線形）' : '全体3D（比例）';
+        $('local-stats').textContent = shown.length === slices.length ? '統計対象　全' + shown.length + '切片' :
+          '統計対象 ' + shown.length + '枚　' + shown.map(t => t.n).join(' · ') + '（TIFF 切片画像で変更）';
+      }
       $('from').value = shown[0].n; $('to').value = shown[shown.length - 1].n;
       $('all').setAttribute('aria-pressed', !view.single && !view.hidden.size);
       $('single').setAttribute('aria-pressed', view.single);
@@ -207,14 +222,14 @@
         input.min = -limit; input.max = limit; input.value = pose[k];
       }
       for (const [n, b] of choices) {
-        b.setAttribute('aria-pressed', String(n === (paired() ? view.local.center : s.n)));
+        b.setAttribute('aria-pressed', String(n === (overview() ? view.local.center : s.n)));
         b.classList.toggle('if3-in-range', paired() && Math.abs(n - view.local.center) <= view.local.radius);
-        b.classList.toggle('if3-off', !paired() && view.hidden.has(n));
+        b.classList.toggle('if3-off', !overview() && view.hidden.has(n));
       }
       draw();
     }
     function select(n) {
-      if (paired()) {
+      if (overview()) {
         inspectedN = n;
         alertUser(); editPreview(); return;
       }
@@ -225,21 +240,28 @@
     }
     function switchLayout() {
       const wasLocal = root.classList.contains('if3-local');
+      const wasOverview = root.classList.contains('if3-overview');
+      root.classList.toggle('if3-overview', overview());
       root.classList.toggle('if3-local', paired());
-      if (paired()) {
-        if (!wasLocal) previousCamera = scene.camera();
+      $('toggle-mip').hidden = $('settings').hidden = !overview();
+      $('toggle-mip').textContent = paired() ? '局所MIPを閉じる' : '局所MIPを開く';
+      $('toggle-mip').setAttribute('aria-expanded', String(paired()));
+      if (wasLocal && !paired()) local.stop();
+      if (overview()) {
+        if (!wasOverview) previousCamera = scene.camera();
         view.local ??= ImmunoView.initialLocal(slices, slices.some(s => s.n === 31) ? 31 : view.selectedN);
         inspectedN = view.local.center;
-        local ??= ImmunoLocal.create({ root, stack, scene, slices, alertUser,
+        $('local-channel').value = view.local.channel;
+        $('local-enhance').checked = view.local.enhance;
+        if (paired()) local ??= ImmunoLocal.create({ root, stack, scene, slices, alertUser,
           refresh: editPreview, inspect: select, openPixel });
         scene.setCamera(view.local.camera);
-      } else if (wasLocal) {
-        local.stop();
+      } else if (wasOverview) {
         scene.setCamera(previousCamera);
       }
     }
     function detail(s, focus) {
-      ImmunoDetail.open({ slice: s, channels: paired() ? local.previewSettings(view, true).channels : view.channels,
+      ImmunoDetail.open({ slice: s, channels: overview() ? ImmunoLocal.previewSettings(view, true).channels : view.channels,
         focus, signal: controller.signal, onChange() {
           s.dirty = !!s.draftRoiIds.size;
           controls();
@@ -268,7 +290,7 @@
         $(key + '-opacity').value = Math.round(100 * c.opacity);
         $(key + '-out').value = $(key + '-opacity').value + '%';
       }
-      $('mode').value = view.mode; $('opacity').value = Math.round(view.opacity * 100);
+      $('mode').value = overview() ? 'overview' : view.mode; $('opacity').value = Math.round(view.opacity * 100);
       $('spacing').value = view.spacing;
       $('opacity-out').value = $('opacity').value + '%'; $('spacing-out').value = view.spacing + ' px';
       editPreview();
@@ -287,7 +309,12 @@
         s.draftRoiIds = new Set();
         for (const id of ['slice', 'from', 'to']) $(id).add(new Option('Slice ' + s.n, String(s.n)));
         const b = document.createElement('button'); b.type = 'button'; b.textContent = s.n;
-        b.setAttribute('aria-label','Slice ' + s.n); b.onclick = () => paired() ? local.center(s.n) : select(s.n); choices.set(s.n,b);
+        b.setAttribute('aria-label','Slice ' + s.n);
+        b.onclick = () => {
+          if (overview()) view.local.center = s.n;
+          select(s.n);
+        };
+        choices.set(s.n,b);
       }
       // Held and absent slots are explicit and never selectable.
       let previous;
@@ -362,6 +389,12 @@
         view.spacing = Number($('spacing').value); $('spacing-out').value = view.spacing + ' px'; redraw();
       };
       $('mode').onchange = () => { view.mode = $('mode').value; alertUser(); sync(); };
+      $('toggle-mip').onclick = () => {
+        view.mode = paired() ? 'overview' : 'local';
+        alertUser(); sync();
+      };
+      $('local-channel').onchange = () => { view.local.channel = $('local-channel').value; editPreview(); };
+      $('local-enhance').onchange = () => { view.local.enhance = $('local-enhance').checked; editPreview(); };
       for (const [id,k] of fields) {
         const input = $(id);
         input.oninput = () => {
@@ -379,6 +412,11 @@
         if (paired()) {
           const url = local.exportPng();
           if (url) download(url, 'IF_3D_' + local.stain() + '_Slice' + view.local.center + '_MIP.png');
+          return;
+        }
+        if (overview()) {
+          const stain = stains.find(([k]) => k === view.local.channel)[1];
+          download(scene.exportPng(), 'IF_3D_' + stain + '_overview' + (view.local.enhance ? '_enhanced' : '') + '.png');
           return;
         }
         const channels = stains.filter(([k]) => view.channels[k].enabled).map(([,label]) => label);
@@ -441,7 +479,7 @@
     }
     async function start() {
       const result = await ImmunoStack.load(items, {
-        tiff: true, preferredN: lastView?.selectedN ?? currentNumber, analyze: ImmunoStatistics.analyze,
+        tiff: true, preferredN: lastView?.local?.center ?? (items.some(i => i.n === 31) ? 31 : currentNumber), analyze: ImmunoStatistics.analyze,
         openTemporary, signal: controller.signal,
         cancelled: () => !active,
         onProgress({completed,total,n}) {
@@ -463,12 +501,15 @@
       }
       if (!active) return;
       if (lastView) {
-        try { view = ImmunoView.restore(slices,lastView); }
+        // Reopening the workspace never starts a projection in the background.
+        // Explicit settings imports restore the saved layout.
+        try { view = ImmunoView.restore(slices,lastView); view.mode = 'overview'; }
         catch (_) { alertUser('対象の切片または画像が変わったため、初期配置を使います。'); }
       }
       $('loading').hidden = true; $('body').hidden = false;
       scene = ImmunoRenderer.create($('canvas'), camera => {
         if (paired()) local.camera(camera);
+        else if (overview()) view.local.camera = camera;
       });
       setup(); diagnostics(result.errors); sync();
       if (g.ResizeObserver) {

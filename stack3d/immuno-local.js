@@ -21,15 +21,7 @@
         <button class="if3-primary" id="if3d-local-open" disabled>元のTIFFを開く</button></div>
     </div>`;
   const sidebar = `
-    <div class="if3-pair-only if3-settings">
-      <h3>局所の観察 <span>原画素 0〜255</span></h3>
-      <div class="if3-row">
-        <label for="if3d-local-channel">主染色</label>
-        <select id="if3d-local-channel">
-          <option value="G">TH　緑</option><option value="R">TPH2　赤</option><option value="B">Hoechst　青</option>
-        </select>
-        <label><input id="if3d-local-enhance" type="checkbox"> 濃淡を強調</label>
-      </div>
+    <div class="if3-pair-only">
       <label><input id="if3d-local-gray" type="checkbox"> 局所に核を重ねる（Hoechst・灰色）</label>
       <p id="if3d-local-note">核と主染色の最大値は異なる切片に由来することがあります。</p>
       <h3>観察範囲 <span>切片番号で指定</span></h3>
@@ -42,14 +34,29 @@
       <canvas id="if3d-local-box" aria-label="中心切片の正面像。ドラッグして黄色の観察枠を指定"></canvas>
       <div class="if3-row"><span>ドラッグで観察枠を指定</span><button id="if3d-local-clear">枠をリセット</button></div>
       <p>黄色の枠は観察用です。定量は原寸TIFFで作成したROIを使います。</p>
-      <p id="if3d-local-stats"></p>
     </div>`;
+
+  // Shared by the standalone stack and the split view. No projection or
+  // native crop is needed to preview or inspect a single TIFF.
+  function previewSettings(view, original = false) {
+    const { channel, enhance } = view.local;
+    const channels = ImmunoView.initial().channels;
+    for (const [k, ch] of Object.entries(channels)) {
+      ch.enabled = k === channel;
+      if (enhance && !original) ch.high = ImmunoView.contrast[k];
+    }
+    return { channels, poses: view.poses };
+  }
+  function legend(config, withGray = false) {
+    return stains[config.channel] + (config.enhance ? '　濃淡強調' : '　0–255') +
+      (withGray ? '　＋ 核（灰色）' : '') + '　｜　閾値なし';
+  }
 
   function create({ root, stack, scene, slices, alertUser, refresh, inspect, openPixel }) {
     const left = root.querySelector('#if3d-canvas');
     left.parentElement.insertAdjacentHTML('beforeend', pane);
     left.parentElement.insertAdjacentHTML('afterend', readout);
-    root.querySelector('.if3-sidebar').insertAdjacentHTML('afterbegin', sidebar);
+    root.querySelector('#if3d-local-stats').insertAdjacentHTML('beforebegin', sidebar);
     const el = name => root.querySelector('#if3d-local-' + name);
     const png = root.querySelector('#if3d-png'), canvas = root.querySelector('#if3d-mip');
     const ctx = canvas.getContext('2d', { alpha:false }), boxCanvas = el('box');
@@ -59,30 +66,17 @@
     const withGray = () => config.channel !== 'B' && config.gray;
     const range = () => slices.filter(s => Math.abs(s.n - config.center) <= config.radius);
     const numbers = rows => rows.map(s => s.n).join(' · ');
-    const legend = () => stain() + (config.enhance ? '　濃淡強調' : '　0–255') +
-      (withGray() ? '　＋ 核（灰色）' : '') + '　｜　閾値なし';
-    function previewSettings(view, original = false) {
-      const { channel, enhance } = view.local;
-      const channels = ImmunoView.initial().channels;
-      for (const [k, ch] of Object.entries(channels)) {
-        ch.enabled = k === channel;
-        if (enhance && !original) ch.high = ImmunoView.contrast[k];
-      }
-      return { channels, poses: view.poses };
-    }
     function drawBox(box = config.box) {
       const slice = slices.find(s => s.n === config.center);
       // Use the direct thumbnail here, even if the inspector has a large native frame.
       preview = ImmunoRenderer.paintPreview(boxCanvas, slice, previewSettings(data), { overviewOnly:true });
       preview.outline(box);
     }
-    function render(view, shown) {
+    function render(view) {
       data = view; config = view.local;
       el('center').value = config.center;
-      el('channel').value = config.channel;
       el('gray').checked = withGray(); el('gray').disabled = config.channel === 'B';
       el('note').hidden = !withGray();
-      el('enhance').checked = config.enhance;
       el('radius').value = config.radius;
       el('one').setAttribute('aria-pressed', config.radius === 0);
       el('five').setAttribute('aria-pressed', config.radius === 2);
@@ -90,7 +84,6 @@
       const rows = range();
       el('count').textContent = rows.length + '枚　·　' + stain() + (withGray() ? ' ＋ 核' : '');
       el('range').textContent = numbers(rows);
-      el('stats').textContent = '統計対象 ' + shown.length + '枚　' + numbers(shown);
       drawBox();
       update();
     }
@@ -118,7 +111,8 @@
       crops.clear(); bytes = 0;
       config = preview = data = key = drag = boxDrag = null;
       ImmunoRenderer.releasePreview(boxCanvas);
-      canvas.width = boxCanvas.width = 1;
+      canvas.width = canvas.height = boxCanvas.width = boxCanvas.height = 1;
+      el('state').removeAttribute('data-state');
       png.disabled = false;
     }
     // The projection is sampled at screen resolution. Geometry uses raw canvas
@@ -260,9 +254,7 @@
     };
     el('one').onclick = () => { config.radius = 0; refresh(); };
     el('five').onclick = () => { config.radius = 2; refresh(); };
-    el('channel').onchange = () => { config.channel = el('channel').value; refresh(); };
     el('gray').onchange = () => { config.gray = el('gray').checked; refresh(); };
-    el('enhance').onchange = () => { config.enhance = el('enhance').checked; refresh(); };
     function fit() { config.right = { zoom:1, panX:0, panY:0 }; }
     el('clear').onclick = () => {
       config.box = ImmunoView.initialLocal(slices, config.center).box;
@@ -366,7 +358,7 @@
       line('全体 3D　' + slices.length + '切片　·　縮小像',pad,78,'bold 19','#c9dfef',w);
       line('局所 MIP　' + ready.list.length + '枚　·　原寸TIFFから投影',pad+w+gap,78,'bold 19','#92e4cd',w);
       p.drawImage(left,pad,96,w,h); p.drawImage(canvas,pad+w+gap,96,w,h);
-      line('局所　Slice ' + numbers(ready.list) + '　｜　' + legend(),pad,h+125,'17','#a7e4d4');
+      line('局所　Slice ' + numbers(ready.list) + '　｜　' + legend(config, withGray()),pad,h+125,'17','#a7e4d4');
       line('回転 ' + degrees(yaw) + '　傾き ' + degrees(pitch) + '　間隔 ' + data.spacing +
         ' px　全体の不透明度 ' + Math.round(data.opacity*100) + '%　｜　26・27 保留　切片間補間なし',pad,h+154,'16','#ccdae8');
       line('奥行きは番号差による概略位置。' + (withGray() ? '核と主染色の最大値は別の切片に由来する場合があります。' : '') +
@@ -375,8 +367,8 @@
     }
     const observer = new ResizeObserver(() => { if (config) { drawBox(); update(); } });
     observer.observe(canvas); observer.observe(boxCanvas);
-    return { render, fit, stop, camera, center, stain, legend, previewSettings, exportPng,
+    return { render, fit, stop, camera, stain, exportPng,
       destroy() { observer.disconnect(); stop(); } };
   }
-  g.ImmunoLocal = Object.freeze({ create });
+  g.ImmunoLocal = Object.freeze({ create, previewSettings, legend });
 })(window);

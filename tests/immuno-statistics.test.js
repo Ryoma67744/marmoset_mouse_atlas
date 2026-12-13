@@ -33,6 +33,21 @@ test('full native frame includes zeros and uses interpolated quartiles without r
   assert.doesNotMatch(JSON.stringify(analysis), /"values"/);
 });
 
+test('all 256 native levels and a dim 0–15 ROI remain in each stain, including zero', () => {
+  const src = { ...source, width:16, height:16 };
+  const frames = {};
+  for (const key of ['G','R','B']) {
+    frames[key] = { width:16, height:16, values:Uint8Array.from({ length:256 }, (_, i) => i) };
+  }
+  const dim = { ...roi, source:src, points:[[0,0],[16,0],[16,1],[0,1]] };
+  const result = analyze({ ...data, source:src, frames }, { immunoAnalysis:{ version:1, rois:[dim] } });
+  for (const key of Object.keys(frames)) {
+    const all = result.whole[key], weak = result.regions[0].stats[key];
+    assert.deepEqual([all.count, all.min, all.max, all.mean], [256,0,255,127.5]);
+    assert.deepEqual([weak.count, weak.min, weak.max, weak.mean], [16,0,15,7.5]);
+  }
+});
+
 test('stored mismatches leave whole-frame results intact and ROI updates are atomic', () => {
   const mismatch = { ...source, sha256: 'b'.repeat(64) };
   const bad = { ...roi, id:'other', source:mismatch };

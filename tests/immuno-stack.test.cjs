@@ -97,6 +97,9 @@ async function openIF(page, button = '#if3d-open') {
   await page.waitForFunction(() => /2\s*切片/.test(document.querySelector('#if3d-status')?.textContent) &&
     document.querySelectorAll('#if3d-slice option').length === 2);
   assert.deepEqual(await page.locator('#if3d-slice option').evaluateAll(nodes => nodes.map(o => o.value)), ['25', '28']);
+  assert.equal(await page.locator('#if3d-mode').inputValue(), 'overview');
+  assert.equal(await page.locator('#if3d-toggle-mip').textContent(), '局所MIPを開く');
+  assert.equal(await page.locator('#if3d-mip').count(), 0);
 }
 
 async function setNumber(page, id, value) {
@@ -107,7 +110,7 @@ async function setNumber(page, id, value) {
   }, value);
 }
 
-test('IF 3D loads valid native channels only, renders both modes and preserves every MSI project',
+test('IF 3D loads valid native channels only, keeps TIFF and points available and preserves every MSI project',
   { timeout: 90000 }, async t => {
     const { page, original, errors } = await setup(t, [28, 26, 29, 27, 25]);
     await openIF(page);
@@ -118,8 +121,8 @@ test('IF 3D loads valid native channels only, renders both modes and preserves e
     assert.deepEqual(new Set(reads.filter(id => all.includes(id))), new Set(expected));
     await page.locator('#if3d-canvas').waitFor();
     await page.locator('#if3d-preview').waitFor();
-    assert.equal(await page.locator('#if3d-G').isChecked(), true);
     await page.locator('#if3d-mode').selectOption('planes');
+    assert.equal(await page.locator('#if3d-G').isChecked(), true);
     await page.locator('#if3d-slice').selectOption('28');
     await page.locator('#if3d-R').uncheck();
     await page.locator('#if3d-B').uncheck();
@@ -155,6 +158,7 @@ test('IF preview preserves weak TPH2 signal even after importing legacy display 
     const { page, original, errors } = await setup(t, [25, 28]);
     await openIF(page);
     assert.equal(await page.locator('#if3d [id$="-low"], #if3d [id$="-threshold"]').count(), 0);
+    await page.locator('#if3d-mode').selectOption('planes');
     await page.locator('#if3d-slice').selectOption('25');
     await page.locator('#if3d-R').check();
     await page.locator('#if3d-G').uncheck();
@@ -240,6 +244,7 @@ test('3D measures native TIFF pixels, compares independent ROIs, and reopens dra
       await page.waitForFunction(() => !document.querySelector('#if3d-inspect').disabled);
     };
     await openIF(page);
+    await el('mode').selectOption('planes');
     await select(25);
     await click('single');
     await select(28);
