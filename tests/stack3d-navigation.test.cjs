@@ -470,7 +470,7 @@ test('unsynchronized edits appear as a compact header warning with complete acce
   const h = await startBrowserHarness(), page = h.page;
   try {
     await seed(h);
-    await h.context.route(h.baseURL + '/lib/cloud.js', route => route.fulfill({
+    await h.context.route(url => url.origin === h.baseURL && url.pathname === '/lib/cloud.js', route => route.fulfill({
       contentType: 'application/javascript', body: `window.Cloud = {
         configured: () => true, signedIn: () => true,
         listProjects: async () => (await ProjectStorage.listProjects()).map(p => ({ id: p.id, display_name: p.displayName }))

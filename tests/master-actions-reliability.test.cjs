@@ -15,7 +15,7 @@ async function fixture(h, { folders = false, offline = false } = {}) {
   await h.context.route(h.baseURL + '/lib/cloud-config.js', route => route.fulfill({
     contentType: 'application/javascript', body: 'window.CLOUD_CONFIG = {};'
   }));
-  await h.context.route(h.baseURL + '/lib/cloud.js', route => route.fulfill({
+  await h.context.route(url => url.origin === h.baseURL && url.pathname === '/lib/cloud.js', route => route.fulfill({
     contentType: 'application/javascript', body: cloud + `
     (() => {
       const read = key => JSON.parse(localStorage.getItem(key) || '{}');
