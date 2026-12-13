@@ -1,4 +1,4 @@
-# Cortical layer data for six marmoset sections
+# Cortical layer data and MSI–ST ROI comparisons
 
 Open **層別データ** from the Atlas home page, 3D section controls, or individual Image Viewer. The page is also available at `comparison/index.html`. Each entry opens a new tab. This directory is a static page and is included by the Pages and offline builds. Use the offline server rather than a `file://` URL to load the additional local gene files.
 
@@ -6,20 +6,20 @@ Open **層別データ** from the Atlas home page, 3D section controls, or indiv
 
 `../lib/msi-st-pairs.js` is the navigation registry: six user-adopted marmoset coronal pairs, matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
 
-The query accepts `project`, `section`, `st`, and an optional `from=stack3d|viewer`. A supplied section overrides the last-viewed section saved in this browser. Changing the section updates the URL. Gene selection, range settings, and molecule display settings remain in this browser's local storage. URLs encode the paired section, not an entire analysis session.
+The query accepts `project`, `section`, `st`, an optional `from=stack3d|viewer`, and `view=roi` to open the ROI tab. T503 normally uses Cor_2_3. Open `comparison/index.html?st=T503&msiReference=Cor_2_2&view=roi` to select the optional nearby reference. A supplied section overrides the last-viewed section saved in this browser. Changing the section updates the URL. Gene selection, range settings, and molecule display settings remain in this browser's local storage. URLs encode the paired section, not an entire analysis session.
 
 ## MSI access and current project state
 
 - MSI values, thumbnails, and saved ROI geometry are **not embedded in the public comparison assets**. `msi-project.js` reads the registered project's metadata and raster blobs from the current browser's `ProjectStorage` (IndexedDB), using the existing origin and offline workspace namespace. It does not sign in, contact the cloud, save project changes, or upload data.
 - Open the registered section in the individual viewer or 3D page first so its data is available in that browser. If a direct comparison link has no local project data, the page offers the individual viewer link; after that page finishes loading, use **MSI・ROIを再読込** or reload the comparison page. The comparison never substitutes an exported snapshot for unavailable project data.
 - The displayed MSI and ROI come from the locally saved project state when loaded. Save changes in the individual viewer, then use **MSI・ROIを再読込** or reload comparison to reflect them. Unsaved edits and later changes in another tab are not automatically mirrored. This is the current browser's stored state, not a claim that the cloud has been refreshed.
-- Supported MSI channels are raw 5-HT, DA, NE, and D4-5-HT values (a.u.). Saved normalization settings are not applied here. Display ranges, colors, and overlays change presentation only; the project values and ROI remain unchanged.
+- The MSI map and the original layer summary always use raw 5-HT, DA, NE and D4-5-HT signals (a.u.). The ROI comparison can also summarize valid saved corrections. Display ranges, colors, opacity and Otsu settings do not enter these measurements.
 
 ## ST data and interpretation
 
 - ST: [MCCSTA](https://db.genomics.cn/stomics/mccsta/), datasets T420, T430, T462, T479, T503, T512 from [the paper](https://doi.org/10.1126/science.aea2673). The page includes spatial coordinates, annotations, all six catalogs, and the initial 20 genes.
 - **T462 / Cor_9_3** combines cortex, thalamus, and striatum into one ST map with one display range per selected gene. All 32,891 genes in the union of the three source catalogs are packaged as local compressed files and loaded on demand; T462 does not require the official expression API. The offline package includes those files.
-- The other five sections show cortical bins. T503 ships its 30,009 spatial gene vectors in 118 local raw-count shards. For T420, T430, T479 and T512, additional spatial gene values beyond the initial 20 are fetched from the official public schema/data API; returned coordinates must exactly match the bundled section before accepting expression data. Those requests require internet access and upstream CORS availability.
+- The other five sections show cortical bins. T503 ships its 30,009 spatial gene vectors in 118 local raw-count shards. T420, T430, T479 and T512 have smaller verified ROI panels. The spatial map can also request additional vectors from the official public schema/data API. Returned coordinates must exactly match the bundled section before accepting expression data for display. Those requests require internet access and upstream CORS availability.
 - T462 displays the audited raw RNA counts from H5AD `X` and each RDS object's `RNA/counts`. Integrated, imputed, and normalized `RNA/data` matrices are not mixed into this display. The display's `log1p` option changes color scaling only. T503 also displays raw H5AD counts. Additional spatial vectors fetched on demand for the four API-backed sections retain the original viewer units. A zero is not proof of biological absence.
 - Source catalogs differ. A gene absent from one source is unavailable in those bins, not a measured zero; unavailable bins are excluded from detection-rate denominators. Loading errors are shown separately and can be retried. MSI and ST are different specimens, are independently fitted, and are **not spatially registered**.
 - Gene descriptions include NCBI marmoset annotations and explicitly labeled general functions with human references; they do not establish cell identity or experimental function in marmoset.
@@ -76,7 +76,41 @@ Download one layer or all six from the selected section. CSV uses one row per se
 
 For a registered MSI region, the page can also report the selected molecule’s raw median and finite-pixel count from browser storage. Missing ROI boundaries or signal retain a missing status. T503 can use Cor_2_2 as an optional MSI source, alongside its registered Cor_2_3 source.
 
-### Rebuild the released public data
+## ROI comparison
+
+Select **ROI比較** beside **層別データ**. The two samples have independent coordinate systems. Comparing annotations or drawing ST polygons does not register either sample or transfer the MSI contours. Interpret each comparison as two descriptive summaries of independently selected anatomy. Pixel counts and spatial bin counts are sampling units, not biological replicates.
+
+1. For up to 12 named groups, pair a saved MSI ROI (or the measured field) with an ST annotation. Use **STのみ** when MSI data or the intended ROI is missing. **V1・V2を候補に** suggests two groups for review. A unique matching MSI ROI can be preselected. Check both maps before running the comparison.
+2. Select the whole region, one layer, or all six layers. A layer filter intersects the MSI mask with the effective layer resolved by `MSIRaster.roiMask`. Missing or invalid MSI boundaries make that side unavailable. The ST annotation filter is independent.
+3. For custom ST areas use **ROI作成** above the ST map, place at least three vertices, adjust by dragging and confirm. **自由ROIで限定** combines selected polygons by union, then intersects them with the region and layer. The editor supports undo, cancel, edit, duplicate and delete. Each polygon holds 3–512 vertices in native ST coordinates. At most 64 polygons are stored per comparison. A bin counts once per group when its center lies inside or on a boundary. Empty intersections yield NA. The editor preview counts bins before applying region and layer filters.
+4. Choose molecules, genes and units. Paste up to 48 distinct genes in display order or apply and save named sets. **選択した対応で比較** computes the profiles, heatmap, numeric tables and QC report. Selecting a value highlights both ranges. The optional 100% scale uses each series' maximum, separately for each group in layer profiles. Raw table values survive display changes. Missing entries remain gaps.
+
+### Scope and units
+
+| Measurement | Definition |
+| --- | --- |
+| Raw MSI | The median or mean of finite values for the selected channel, including measured zeros. Geometric size and measured pixels are separate. |
+| Saved MSI correction | Mean over pixels eligible under the stored profile using the shared normalization and scope checks. Check method, unit, valid count and reasons for exclusion. Missing or stale profiles give NA. Inspect the internal standard in raw mode. |
+| Exploratory 5-HT / D4 | Mean of per-pixel 5-HT divided by D4-5-HT where both values are finite and D4 is positive, with a compatible grid. This reference-only mode bypasses the saved correction's minimum and saturation rules. |
+| Mean CP10k | For each eligible ST bin, divide the measured gene count by the bin's **full** RNA library size and multiply by 10,000. Average over eligible bins including measured zeros. |
+| Detection rate | Percentage of eligible bins with a positive count. Unavailable genes and invalid library sizes are excluded. |
+
+All six sections retain full cortical gene summaries for L1–L6. Whole V1 or V2 summaries are also used when available and the selected bins match the precomputed group exactly. For custom ROI or area-by-layer scopes, `roi-st.js` uses local, verified raw vectors and bin totals. Unverified display API values never enter this calculation.
+
+| Section | Spatial counts available for custom selections |
+| --- | --- |
+| T462 | 32,891 genes across the three catalogs. Eligibility varies by source. Cortex, thalamus and striatum carry separate bin totals. |
+| T503 | All 30,009 genes. Bin totals were recomputed from the 118 count shards. |
+| T420, T430 | 96 genes each, including HTR1B. |
+| T479, T512 | 97 genes each, including HTR1B. |
+
+### Saving and exporting
+
+**条件の保存・読込** stores named conditions locally, scoped to the workspace and selected pair. Export the comparison JSON to move settings between browsers. This file contains the ST polygons, MSI ROI identifiers, gene order and settings, with fingerprints for the source data. Restore uses the same inputs and recomputes results. A different project ID, pairing, source revision, ROI geometry or correction can invalidate a saved comparison. Recheck the ranges before creating a new one. The usual project ZIP and complete offline workspace export do not carry these comparison settings.
+
+**Excel** and **CSV一式（ZIP）** contain seven tables covering the guide, scopes, MSI, ST, QC, conditions and genes. Join measurements within an export by `comparison_id` and `scope_id`. Blank measurements denote missing values. Settings and scope rows include user-defined labels and ST geometry, so review outputs before sharing them. Use SVG or PNG to save the chart in its displayed units.
+
+## Rebuild the released public data
 
 Use Python 3.11+ with NumPy, h5py and SciPy (including `scipy.stats.false_discovery_control`). Obtain the six named H5AD files from the [official MCCSTA distribution](https://ftp.cngb.org/pub/SciRAID/stomics/STDS0000395/). Run from the repository root, supplying the original filenames. The summary generator checks each file against its recorded SHA-256 and matches its coordinates, annotation, library sizes and initial map values.
 
@@ -87,3 +121,19 @@ done
 python scripts/pack-t503-spatial.py /path/to/data/T503.h5ad
 OPENBLAS_NUM_THREADS=1 python scripts/validate-t503-spatial.py /path/to/data/T503.h5ad comparison/data/layer-analysis/t503-spatial-validation.json --publish comparison/data/layer-analysis
 ```
+
+### Build the ROI files
+
+Run from the repository root after preparing the public ST inputs. This rebuilds `comparison/data/layer-analysis/roi-panel-v1.json` and its hashed count files. The T503 library sizes are derived from the existing shards, and T462 reads per-source counts directly from its manifest.
+
+```sh
+python scripts/pack-st-roi.py /path/to/data/T420.h5ad /path/to/data/T430.h5ad /path/to/data/T479.h5ad /path/to/data/T512.h5ad
+```
+
+Alternatively, build from the four official API responses stored as `T420.json`, `T430.json`, `T479.json` and `T512.json`. Add `--download` to fetch them first. The build verifies coordinate and annotation order, initial vectors, and the per-gene means and detection counts for every published group against the H5AD-derived summaries.
+
+```sh
+python scripts/pack-st-roi.py --api-dir /path/to/official-api-responses
+```
+
+Run both `npm test` and `npm run test:browser` to check the comparison logic and UI. Check the Pages and offline builds with `npm run build:pages` and `npm run build:offline`.

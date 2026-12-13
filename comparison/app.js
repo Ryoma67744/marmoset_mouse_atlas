@@ -15,6 +15,7 @@
   let unifiedSt = null, corticalReader = null;
   let msiViewer=null,msiLoadToken=0;
   const msiProjectCache=new Map();
+  let roiPanel=null, roiHighlight=null, msiRead='loading';
   let layerPanel=null, msiSourceId=window.MSI_ST_ROUTE?.reference?.projectId||'', analysisMolecule='5-HT', activeLayerRegion='L1';
   const msiSources=()=>window.MsiStProject.layerSources(state.section);
   function analysisSource(){
@@ -30,6 +31,7 @@
   }
   function showLayerRoi(region){
     activeLayerRegion=region;
+    if(root.classList.contains('rc-active'))return;
     const row=window.MsiStProject.layerRows(roiSectionData(),analysisMolecule).find(r=>r.region===region);
     roiSelected=row?.roiId!=null?String(row.roiId):null;
     if(roiSelected)$('mx-roi-show').checked=true;
@@ -91,7 +93,7 @@
   }
   function decodeSparse(value,n){if(!value||!Array.isArray(value.indices)||!Array.isArray(value.values)||value.indices.length!==value.values.length)throw Error('APIから発現配列を取得できませんでした');const dense=new Array(n).fill(0),seen=new Set();for(let i=0;i<value.indices.length;i++){const index=value.indices[i],v=value.values[i];if(!Number.isInteger(index)||index<0||index>=n||seen.has(index)||!Number.isFinite(v)||v<0)throw Error('発現データと座標が一致しません');seen.add(index);dense[index]=v;}return dense;}
   async function request(url,options={}){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);try{const r=await fetch(url,{...options,signal:controller.signal,credentials:'omit'});let data;try{data=await r.json();}catch{throw Error('データサーバーの応答を読み取れません');}if(!r.ok)throw Error(data.error?.message||data.message||(typeof data.error==='string'?data.error:'データ取得に失敗しました（'+r.status+'）'));return data;}catch(e){if(e.name==='AbortError')throw Error('取得がタイムアウトしました。再試行できます。');throw e;}finally{clearTimeout(timer);}}
-  async function refreshCatalog(id){if(bundledSections.has(id))return;if(catalogRequests.has(id))return catalogRequests.get(id);const p=(async()=>{try{const result=await request(direct?upstream+'schema?id='+encodeURIComponent('MBCSTA_'+id):'/api/catalog?section='+id);const genes=direct?result.var:result.genes;if(!Array.isArray(genes)||!genes.length||genes.some(g=>typeof g!=='string'))throw Error('遺伝子一覧の形式が正しくありません');catalogs[id]=genes;refreshUnion();if(state.section===id){render();ensureGenes(id);}}catch(e){if(state.section===id)announce('保存済みの遺伝子一覧を使用中。一覧の更新に失敗しました：'+e.message,true);}finally{catalogRequests.delete(id);}})();catalogRequests.set(id,p);return p;}
+  async function refreshCatalog(id){if(bundledSections.has(id))return;if(catalogRequests.has(id))return catalogRequests.get(id);const p=(async()=>{try{const result=await request(direct?upstream+'schema?id='+encodeURIComponent('MBCSTA_'+id):'/api/catalog?section='+id);const genes=direct?result.var:result.genes;if(!Array.isArray(genes)||!genes.length||genes.some(g=>typeof g!=='string'))throw Error('遺伝子一覧の形式が正しくありません');catalogs[id]=[...new Set([...catalogs[id],...genes])];refreshUnion();if(state.section===id){render();ensureGenes(id);}}catch(e){if(state.section===id)announce('保存済みの遺伝子一覧を使用中。一覧の更新に失敗しました：'+e.message,true);}finally{catalogRequests.delete(id);}})();catalogRequests.set(id,p);return p;}
   async function fetchGenes(id,genes){
     if(id==='T462')return unifiedSt.fetchGenes(genes);
     if(id==='T503'){
@@ -102,7 +104,37 @@
       return (await corticalReader).fetchGenes(genes);
     }
     const n=sections[id].x.length;if(direct){const result=await request(upstream+'data',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'MBCSTA_'+id,embedding:[{name:'spatial'}],values:{measures:genes}})});const coords=result.embeddings?.[0]?.coordinates;if(!coords||coords.spatial_1?.length!==n||coords.spatial_2?.length!==n||coords.spatial_1.some((v,i)=>v!==sections[id].x[i])||coords.spatial_2.some((v,i)=>v!==sections[id].y[i]))throw Error('公開データの座標が保存済みの切片と一致しません');return Object.fromEntries(genes.map(g=>[g,{status:'ready',values:decodeSparse(result.values?.[g],n)}]));}const result=await request('/api/expression?section='+id+'&genes='+encodeURIComponent(genes.join(',')));if(result.section!==id||result.n!==n)throw Error('返却された切片と座標数を確認できません');return result.genes;}
-  function ensureGenes(id,{retry=false}={}){if(!ready)return;const pending=state.visible.filter(g=>{const e=entry(id,g);return e.status==='idle'||(retry&&e.status==='error');});for(let i=0;i<pending.length;i+=12){const batch=pending.slice(i,i+12);for(const g of batch)expressionCache.set(key(id,g),{status:'loading'});const requestKey=id+'|'+batch.join(',');if(requests.has(requestKey))continue;const p=(async()=>{try{const result=await fetchGenes(id,batch);for(const g of batch){const r=result?.[g];if(r?.status==='unavailable'){expressionCache.set(key(id,g),{status:'unavailable'});continue;}if(r?.status!=='ready'||!Array.isArray(r.values)||r.values.length!==sections[id].x.length)throw Error(g+'の発現配列を確認できません');expressionCache.set(key(id,g),makeReady(r.values));}if(state.section===id)announce(batch.join('・')+'の実データを読み込みました。');}catch(e){for(const g of batch){if(entry(id,g).status==='loading')expressionCache.set(key(id,g),{status:'error',message:e.message});}if(state.section===id)announce('発現値を取得できませんでした。再試行してください。'+e.message,true);}finally{requests.delete(requestKey);if(state.section===id)render();}})();requests.set(requestKey,p);}if(pending.length&&state.section===id)render();}
+  function ensureGenes(id,{retry=false}={}){
+    if(!ready)return;
+    const pending=state.visible.filter(g=>{const e=entry(id,g);return e.status==='idle'||(retry&&e.status==='error');});
+    for(let i=0;i<pending.length;i+=12){
+      const batch=pending.slice(i,i+12),requestKey=id+'|'+batch.join(',');
+      if(requests.has(requestKey))continue;
+      const loading={status:'loading'};
+      for(const g of batch)expressionCache.set(key(id,g),loading);
+      const p=(async()=>{
+        try{
+          const result=await fetchGenes(id,batch),received=[];
+          for(const g of batch){
+            // A verified local ROI panel may have populated the map during this request.
+            if(expressionCache.get(key(id,g))!==loading)continue;
+            const r=result?.[g];
+            if(r?.status==='unavailable'){expressionCache.set(key(id,g),{status:'unavailable'});continue;}
+            if(r?.status!=='ready'||!Array.isArray(r.values)||r.values.length!==sections[id].x.length)throw Error(g+'の発現配列を確認できません');
+            expressionCache.set(key(id,g),makeReady(r.values));
+            received.push(g);
+          }
+          if(state.section===id&&received.length)announce(received.join('・')+'の実データを読み込みました。');
+        }catch(e){
+          const failed=batch.filter(g=>expressionCache.get(key(id,g))===loading);
+          for(const g of failed)expressionCache.set(key(id,g),{status:'error',message:e.message});
+          if(state.section===id&&failed.length)announce('発現値を取得できませんでした。再試行してください。'+e.message,true);
+        }finally{requests.delete(requestKey);if(state.section===id)render();}
+      })();
+      requests.set(requestKey,p);
+    }
+    if(pending.length&&state.section===id)render();
+  }
   function displayNumber(v){return Number.isInteger(v)?v.toLocaleString():Number(v.toPrecision(4)).toString();}
   const stRangeStorage='marmoset-st-display-ranges-v1',stRanges=new Map();
   try{const saved=JSON.parse(localStorage.getItem(stRangeStorage)||'{}');for(const [id,value] of Object.entries(saved)){if(id.length>300||!value||!['auto','p99','manual'].includes(value.mode))continue;if(value.mode==='manual'&&(!Number.isFinite(value.min)||!Number.isFinite(value.max)||value.min<0||value.min>=value.max))continue;stRanges.set(id,{mode:value.mode,min:value.min,max:value.max,scale:value.scale==='log1p'?'log1p':'linear'});}}catch{}
@@ -125,7 +157,7 @@
   function roiCountText(roi){if(roi.available===false)return '算出不可';return Number.isInteger(roi.measuredCount)?roi.measuredCount.toLocaleString()+'測定点':'測定点数未確認';}
   function emphasizeRois(){const target=roiHovered||roiSelected;$('mx-roi-overlay').querySelectorAll('[data-roi]').forEach(shape=>{shape.classList.toggle('is-emphasized',shape.dataset.roi===target);shape.classList.toggle('is-muted',!!target&&shape.dataset.roi!==target);});$('mx-roi-list').querySelectorAll('[data-roi]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.roi===roiSelected)));}
   function renderRoiDetail(){const panel=$('mx-roi-inspection'),data=roiSectionData(),roi=data?.rois.find(r=>String(r.id)===roiSelected);panel.replaceChildren();if(!data){panel.append(element('span','','MSI・ROIを読み込むと登録ROIを確認できます。'));return;}if(!roi){panel.append(element('span','',data.rois.length?'画像のROIにカーソルを合わせると名前を表示します。一覧または輪郭をクリックして選択。':'この切片には登録ROIがありません。'));return;}panel.append(element('strong','',roi.name));if(roi.available===false)panel.append(element('div','mx-info-notice',roi.reason||'層の境界を確認してください。'));const clear=element('button','mx-roi-clear','選択を解除');clear.type='button';clear.addEventListener('click',()=>{roiSelected=null;emphasizeRois();renderRoiDetail();});panel.append(clear,element('div','',(roi.kind==='cortical-layer'?roi.definition:roi.polygons.length+'箇所')+' · '+roiCountText(roi)),element('div','mx-roi-note','測定点数：保存済みMSIラスタで、ROI内にある測定座標の数。発現量や濃度ではありません。'));}
-  function selectRoi(id){roiSelected=roiSelected===id?null:id;if(roiSelected){
+  function selectRoi(id){roiPanel?.pick('MSI',id);roiSelected=roiSelected===id?null:id;if(roiSelected){
     $('mx-roi-show').checked=true;
     const row=window.MsiStProject.layerRows(roiSectionData(),analysisMolecule).find(r=>r.roiId!=null&&String(r.roiId)===id);
     if(row && /^L[1-6]$/.test(row.region)){activeLayerRegion=row.region;layerPanel?.setGroup(row.region);}
@@ -173,7 +205,18 @@
   }
   $('mx-roi-show').addEventListener('change',()=>{$('mx-roi-overlay').toggleAttribute('hidden',!$('mx-roi-show').checked);hideRoiTooltip();});
   $('mx-msi-surface').addEventListener('pointerleave',hideRoiTooltip);
+  function syncRoiComparison() {
+    if(!ready || !roiPanel) return;
+    const source=analysisSource(), section=sections[state.section];
+    roiPanel.bind({
+      source,section,token:msiLoadToken,sources:msiSources(),loading:msiRead==='loading',
+      loaded:msiRead==='ready'?msiProjectCache.get(source.projectId):null,
+      catalog:catalogs[section.id]
+    });
+  }
   function msiLoadNotice(message,status='loading'){
+    msiRead=status;
+    syncRoiComparison();
     const notice=$('mx-msi-load-status');
     if(notice){notice.textContent=message;notice.classList.toggle('mx-error',status==='error');}
     $('mx-msi-surface').setAttribute('aria-busy',String(status==='loading'));
@@ -251,7 +294,10 @@
   function showStTooltip(point){const tooltip=$('mx-st-tooltip');if(!tooltip)return;const info=stDescription(point),primary=state.mode==='layer'?'皮質層 '+info.layer:'領域 '+info.region,secondary=state.mode==='layer'?'領域 '+info.region:'皮質層 '+info.layer;tooltip.replaceChildren(element('strong','mx-inspect-title',primary),element('div','mx-inspect-row',secondary));if(info.value)tooltip.append(element('div','mx-inspect-row',info.value));tooltip.append(element('div','mx-inspect-meta',info.section+' · '+info.source+' · '+info.coordinate));tooltip.hidden=false;const rect=$('mx-st-canvas').getBoundingClientRect(),tw=tooltip.offsetWidth,th=tooltip.offsetHeight;tooltip.style.left=Math.max(6,Math.min(point[0]+14,rect.width-tw-6))+'px';tooltip.style.top=Math.max(6,Math.min(point[1]+14,rect.height-th-6))+'px';$('mx-st-canvas').setAttribute('aria-describedby','mx-st-tooltip');}
   function inspectStPointer(){stHoverFrame=0;if(!stPointer)return;const point=nearestStPoint(stPointer.x,stPointer.y),changed=point?.[2]!==stHovered?.[2];stHovered=point;if(point)showStTooltip(point);else hideStTooltip();showStMarker(point||stPinned);if(changed&&!stPinned)renderStInspection();}
   function draw(canvas,s,g,mode='gene',mini=false){if(!canvas||!s)return;const rect=canvas.getBoundingClientRect(),w=rect.width,h=rect.height;if(!w||!h)return;const dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const b=s.bounds,padding=mini?8:22,scale=Math.min((w-padding*2)/(b[1]-b[0]+2),(h-padding*2)/(b[3]-b[2]+2)),ox=(w-(b[1]-b[0])*scale)/2,oy=(h-(b[3]-b[2])*scale)/2,dot=Math.max(mini?.65:1,scale*.82),e=entry(s.id,g),zero=color('--mx-zero'),missing=color('--mx-missing'),hatch=color('--mx-muted'),annotation=mode==='layer'?s.layer:s.region;const range=stRange(s.id,g,e),points=[];ctx.globalAlpha=mode==='gene'&&e?.status!=='ready'?.25:1;
-    for(let i=0;i<s.x.length;i++){const x=ox+(s.x[i]-b[0])*scale,y=oy+(b[3]-s.y[i])*scale;let fill=zero;if(mode==='gene'){if(e?.status==='ready'){if(e.values[i]===null)fill=missing;else if(e.values[i]>0)fill=heat(stRangeFraction(e.values[i],range));}}else fill=categorical(annotation.categories[annotation.values[i]]);ctx.fillStyle=fill;ctx.fillRect(x-dot/2,y-dot/2,dot,dot);if(mode==='gene'&&e?.status==='ready'&&e.values[i]===null&&!mini){ctx.strokeStyle=hatch;ctx.lineWidth=.6;ctx.beginPath();ctx.moveTo(x-dot/2,y+dot/2);ctx.lineTo(x+dot/2,y-dot/2);ctx.stroke();}if(!mini)points.push([x,y,i]);}ctx.globalAlpha=1;if(!mini){canvas._points=points;canvas._section=s;canvas._context=stContext();canvas._hitRadius=Math.max(dot,scale)/2+.15;canvas.setAttribute('aria-label',meta[s.id].section+'に対応する'+s.id+'、'+(mode==='gene'?g+' '+(e?.status==='ready'?'発現値':'データ未表示'):mode==='layer'?'皮質層':'領域注釈')+'、'+s.x.length+'空間bin。カーソルで注釈、クリックで固定。');if(stPinned)stPinned=points[stPinned[2]];if(stHovered)stHovered=points[stHovered[2]];showStMarker(stHovered||stPinned);if(stHovered)showStTooltip(stHovered);if(stPinned||stHovered)renderStInspection();}}
+    for(let i=0;i<s.x.length;i++){const x=ox+(s.x[i]-b[0])*scale,y=oy+(b[3]-s.y[i])*scale;let fill=zero;if(mode==='gene'){if(e?.status==='ready'){if(e.values[i]===null)fill=missing;else if(e.values[i]>0)fill=heat(stRangeFraction(e.values[i],range));}}else fill=categorical(annotation.categories[annotation.values[i]]);if (!mini && roiHighlight) ctx.globalAlpha=roiHighlight.has(i)?1:.12;
+      ctx.fillStyle=fill;ctx.fillRect(x-dot/2,y-dot/2,dot,dot);if(mode==='gene'&&e?.status==='ready'&&e.values[i]===null&&!mini){ctx.strokeStyle=hatch;ctx.lineWidth=.6;ctx.beginPath();ctx.moveTo(x-dot/2,y+dot/2);ctx.lineTo(x+dot/2,y-dot/2);ctx.stroke();}if(!mini)points.push([x,y,i]);}ctx.globalAlpha=1;if(!mini){canvas._roiTransform={scale,ox,oy,minX:b[0],maxY:b[3]};
+      roiPanel?.redraw();
+      canvas._points=points;canvas._section=s;canvas._context=stContext();canvas._hitRadius=Math.max(dot,scale)/2+.15;canvas.setAttribute('aria-label',meta[s.id].section+'に対応する'+s.id+'、'+(mode==='gene'?g+' '+(e?.status==='ready'?'発現値':'データ未表示'):mode==='layer'?'皮質層':'領域注釈')+'、'+s.x.length+'空間bin。カーソルで注釈、クリックで固定。');if(stPinned)stPinned=points[stPinned[2]];if(stHovered)stHovered=points[stHovered[2]];showStMarker(stHovered||stPinned);if(stHovered)showStTooltip(stHovered);if(stPinned||stHovered)renderStInspection();}}
   function scheduleDraw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=>{drawPending=false;if(!ready)return;const s=sections[state.section];draw($('mx-st-canvas'),s,state.active,state.active?state.mode:(state.mode==='gene'?'region':state.mode));root.querySelectorAll('canvas[data-gene]').forEach(c=>draw(c,s,c.dataset.gene,'gene',true));});}
   function switchSection(id){msiSourceId='';state.section=id;state.page=0;loadMsiSection();render();save();ensureGenes(id);refreshCatalog(id);announce(meta[id].section+'と'+id+'に切り替えました。');}
   function chooseGene(g){state.active=g;state.mode='gene';render();save();ensureGenes(state.section);}
@@ -268,6 +314,7 @@
     $('mx-st-data-note').textContent=unified
       ?'ST：RNAカウント · 皮質＋視床・線条体 · MSIとの位置合わせ未実施'
       :state.section==='T503'?'ST：皮質7,205 binのRNAカウント · 層別表はbinごとのCP10k'
+      :state.mode==='gene'&&entry(state.section,state.active)?.verified?'ST：検証済みRNAカウント · ROI集計はbinごとのCP10k · MSIとの位置合わせ未実施'
       :'ST：公開viewerの皮質データ（正規化未確認） · MSIとの位置合わせ未実施';
   }
   function render(){renderStCoverage();syncStInspection();renderMsiRois();const m=meta[state.section],s=sections[state.section];$('mx-section-name').textContent=m.st;$('mx-section-context').textContent=m.area+' · Coronal'+(catalogs[m.st]?' · 空間図カタログ '+catalogs[m.st].length.toLocaleString('ja-JP')+' 遺伝子':'');$('mx-pair-select').value=state.section;$('mx-msi-id').textContent=m.section;$('mx-st-id').textContent=m.st;$('mx-atlas-link').href=m.app_url;window.MSI_ST_ROUTE?.update(state.section,msiSourceId);$('mx-st-link').href=m.st_url;$('mx-st-mode').value=state.mode;$('mx-mappings').hidden=!state.mappings;$('mx-mapping-toggle').setAttribute('aria-expanded',String(state.mappings));$('mx-library').hidden=!state.library;$('mx-library-toggle').setAttribute('aria-expanded',String(state.library));$('mx-library-toggle').textContent=state.library?'遺伝子リストを閉じる':'＋ 全遺伝子から追加';$('mx-gene-count').textContent=state.visible.length+'遺伝子';$('mx-set-label').textContent=state.visible.length===defaults.length&&defaults.every(g=>state.visible.includes(g))?'推奨セット':'カスタムセット';$('mx-all-hidden').hidden=state.visible.length>0;
@@ -278,13 +325,60 @@
   $('mx-st-canvas').tabIndex=0;
   $('mx-st-canvas').addEventListener('pointermove',e=>{stPointer={x:e.clientX,y:e.clientY};if(!stHoverFrame)stHoverFrame=requestAnimationFrame(inspectStPointer);});
   $('mx-st-canvas').addEventListener('pointerleave',()=>{if(stHoverFrame)cancelAnimationFrame(stHoverFrame);stHoverFrame=0;stPointer=null;stHovered=null;hideStTooltip();showStMarker(stPinned);if(!stPinned)renderStInspection();});
-  $('mx-st-canvas').addEventListener('click',e=>{const point=nearestStPoint(e.clientX,e.clientY);if(!point){clearStInspection();return;}stPinned=point;stHovered=point;showStTooltip(point);showStMarker(point);renderStInspection();announce('STの位置を固定しました。'+stText(stDescription(point)));});
+  $('mx-st-canvas').addEventListener('click',e=>{const point=nearestStPoint(e.clientX,e.clientY);if(!point){clearStInspection();return;}roiPanel?.pick('ST',point[2]);stPinned=point;stHovered=point;showStTooltip(point);showStMarker(point);renderStInspection();announce('STの位置を固定しました。'+stText(stDescription(point)));});
   root.addEventListener('keydown',e=>{if(e.key==='Escape'){clearStInspection();}});
   let stCanvasSize='';new ResizeObserver(entries=>{const box=entries[0].contentRect,size=box.width+'|'+box.height;if(size!==stCanvasSize){stCanvasSize=size;clearStInspection();scheduleDraw();}}).observe($('mx-st-canvas'));
   layerPanel=window.STLayerPanel.create($('mx-layer-panel'),{
     gene(g){if(state.visible.includes(g))chooseGene(g);else toggleGene(g,true);},
     group:showLayerRoi,
     molecule(id){analysisMolecule=id;msiViewer?.showMolecule(id);syncLayerPanel();}
+  });
+  // The ROI comparison never writes to project storage. Masks are kept in
+  // native coordinates so redrawing either map cannot change membership.
+  function highlight(selection) {
+    const data=roiSectionData(), overlay=$('mx-roi-overlay');
+    overlay.querySelector('.rc-mask')?.remove();
+    roiHighlight=selection?new Set(selection.indices):null;
+    if (selection && roiSelected) {
+      roiSelected=null; emphasizeRois(); renderRoiDetail();
+    }
+    overlay.classList.toggle('rc-filtering',!!selection);
+    if(data && selection?.mask) {
+      const {width,height,matrix}=data, mask=selection.mask, runs=[];
+      for(let y=0;y<height;y++) for(let x=0;x<width;) {
+        if(!mask[y*width+x]) {x++;continue;}
+        const start=x;
+        while(x<width && mask[y*width+x]) x++;
+        runs.push('M'+start+' '+y+'h'+(x-start)+'v1H'+start+'Z');
+      }
+      const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('class','rc-mask');path.setAttribute('d',runs.join(''));
+      path.setAttribute('transform','matrix('+matrix.join(' ')+')');
+      path.setAttribute('fill','#00e5ac');path.setAttribute('opacity','.52');
+      path.setAttribute('pointer-events','none');
+      overlay.append(path);
+      overlay.removeAttribute('hidden');$('mx-roi-show').checked=true;
+    }
+    scheduleDraw();
+  }
+  roiPanel=window.RoiPanel.mount({
+    highlight,fetchGenes,visible:()=>[...state.visible],redraw:scheduleDraw,
+    reset:()=>showLayerRoi(activeLayerRegion),
+    source(id){msiSourceId=id; loadMsiSection();render();},
+    cache(s,panel){
+      if(!Object.keys(panel).length)return;
+      for(const [gene,values] of Object.entries({...s.genes,...panel})){
+        expressionCache.set(key(s.id,gene),{...makeReady(values),verified:true});
+      }
+      if(state.section===s.id)render();
+    },
+    focus(kind,name){
+      if(kind==='MSI') {analysisMolecule=name; msiViewer?.showMolecule(name);syncLayerPanel();}
+      else if(!name) {state.mode='region';render();}
+      else if(availableSets[state.section]?.has(name)) {
+        if(state.visible.includes(name))chooseGene(name);else toggleGene(name,true);
+      }
+    }
   });
   new ResizeObserver(scheduleDraw).observe(root);matchMedia('(prefers-color-scheme: dark)').addEventListener('change',scheduleDraw);render();loadMsiSection();
   (async()=>{
@@ -309,7 +403,7 @@
       state.visible=state.visible.filter(g=>unionSet.has(g));
       if(!state.visible.includes(state.active))state.active=state.visible[0]||null;
       if(!state.active&&state.mode==='gene')state.mode='region';
-      ready=true;render();ensureGenes(state.section);refreshCatalog(state.section);
+      ready=true;render();syncRoiComparison();ensureGenes(state.section);refreshCatalog(state.section);
       announce('6切片・'+union.length.toLocaleString()+'遺伝子を検索できます。T462は皮質・視床・線条体を1枚のSTとして表示します。');
     }catch(e){announce('初期データを読み込めませんでした：'+e.message,true);}
   })();

@@ -1,0 +1,40 @@
+#marmoset-st-mock .rp-tools {
+  padding: 9px 13px;
+  color: var(--mx-ink);
+  font-size: 12px;
+  background: var(--mx-bg);
+  border-bottom: 1px solid var(--mx-line);
+}
+#marmoset-st-mock .rp-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+#marmoset-st-mock .rp-row strong { margin-right: 3px; }
+#marmoset-st-mock .rp-row button,
+#marmoset-st-mock .rp-row input,
+#marmoset-st-mock .rp-row select { min-height: 30px; padding: 4px 8px; }
+#marmoset-st-mock .rp-row select,
+#marmoset-st-mock .rp-row input { min-width: 110px; max-width: 100%; flex: 1 1 125px; }
+#marmoset-st-mock .rp-row button:disabled { cursor: default; opacity: .55; }
+#marmoset-st-mock .rp-row [data-rp="remove"] { color: var(--mx-warm); }
+#marmoset-st-mock .rp-tools :focus-visible { outline: 2px solid var(--mx-accent); outline-offset: 1px; }
+#marmoset-st-mock .rp-hint { margin-top: 7px; color: var(--mx-muted); }
+#marmoset-st-mock .rp-tools details { padding: 0; border: 0; font-size: 11px; color: var(--mx-muted); }
+#marmoset-st-mock .rp-tools summary { width: fit-content; cursor: pointer; }
+#marmoset-st-mock .rp-tools [data-rp="count"] {
+  color: var(--mx-accent);
+  margin-top: 5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#marmoset-st-mock .rp-tools [data-rp="count"].rp-error { color: var(--mx-warm); }
+#marmoset-st-mock .mx-st-surface .rp-ink {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  touch-action: none;
+  user-select: none;
+  outline-offset: -3px;
+}
+#marmoset-st-mock .mx-st-surface .rp-ink:focus-visible { outline: 2px solid var(--mx-accent); }
+#marmoset-st-mock .mx-st-surface:has(.rp-ink) :is(#mx-st-marker, #mx-st-tooltip) { visibility: hidden; }
+@media (pointer: coarse) {
+  #marmoset-st-mock .rp-row :is(button, select, input) { min-height: 44px; }
+}
