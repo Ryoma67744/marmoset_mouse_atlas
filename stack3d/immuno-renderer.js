@@ -323,6 +323,9 @@
           opacity * planeOpacity, false, pointer ? 'low' : 'medium');
       }
       if (lookup) {
+        // The full-size overview shares the paired view's exact textures,
+        // but never draws the observation box or an inspector outline.
+        if (settings.mode !== 'local') return;
         const { center, radius, box } = settings.local;
         const subset = slices.filter(s => Math.abs(s.n - center) <= radius);
         subset.forEach(({ n }, i) => {
@@ -352,7 +355,7 @@
       recordedChannel = single?.high === 255 ? colors[ramp.indexOf(single)] : null;
       planeOpacity = single?.opacity ?? 1;
       if (single) single.opacity = 1;
-      const local = settings.mode === 'local' && settings.local;
+      const local = (settings.mode === 'overview' || settings.mode === 'local') && settings.local;
       const key = local ? JSON.stringify(['local', local.channel, local.enhance])
         : JSON.stringify([settings.mode === 'points', ramp]);
       if (local) {
@@ -381,7 +384,7 @@
       schedule();
     }
     function view(front, notify = true) {
-      const local = settings.mode === 'local';
+      const local = settings.mode === 'overview' || settings.mode === 'local';
       yaw = (front ? 0 : local ? 46 : 58) * RAD; pitch = (front ? 0 : local ? -15 : -19) * RAD;
       zoom = 1; panX = panY = 0;
       if (notify) changed(); else schedule();

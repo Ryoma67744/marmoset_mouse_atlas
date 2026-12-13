@@ -6,7 +6,7 @@ require('../lib/immuno-view.js');
 const s = n => ({n, width: 33, height: 1, w: 2, h: 1, step: 32, source: {sha256: String(n).repeat(32)},
   values: {G:[0,255],R:[1.5,0],B:[2,4]}});
 const rows = [s(25),s(28)];
-const view = () => ({...ImmunoView.initial(), poses: {25:{dx:2,dy:0,angle:-20},28:{dx:0,dy:1,angle:10}},
+const view = () => ({...ImmunoView.initial(), mode:'planes', poses: {25:{dx:2,dy:0,angle:-20},28:{dx:0,dy:1,angle:10}},
   selectedN:25, hidden:new Set([28])});
 test('immuno stack settings round-trip by slice + immutable sources, not local blob IDs', () => {
   const a = view();
@@ -53,6 +53,21 @@ test('local view defaults follow the TPH2 example and scale together on small se
   assert.deepEqual(ImmunoView.initialLocal(slices, 32).box, { x: -730, y: -340, w: 1460, h: 750 });
   assert.throws(() => ImmunoView.initialLocal(slices, 30));
   for (const n of [26, 27]) assert.throws(() => ImmunoView.initialLocal([s(n)], n));
+});
+test('default overview exports as v5 and cannot silently restore as a projection or a legacy stack', () => {
+  const local = ImmunoView.initialLocal(rows, 28);
+  const a = { ...view(), ...ImmunoView.initial(), local };
+  assert.equal(a.mode, 'overview');
+  const packed = ImmunoView.pack(rows, a);
+  assert.equal(packed.version, 5);
+  assert.deepEqual(ImmunoView.restore(rows, packed), a);
+  for (const mode of ['local','planes','points'])
+    assert.throws(() => ImmunoView.restore(rows, { ...packed, mode }));
+  for (const version of [1,2,3,4])
+    assert.throws(() => ImmunoView.restore(rows, { ...packed, version }));
+  assert.throws(() => ImmunoView.restore(rows, { ...packed, local:null }));
+  packed.local.center = 26;
+  assert.throws(() => ImmunoView.restore(rows, packed));
 });
 test('v4 retains the local cameras and box independently of the analysis subset', () => {
   const local = ImmunoView.initialLocal(rows, 28);
