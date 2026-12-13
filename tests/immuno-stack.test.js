@@ -150,3 +150,93 @@ test('all 33 sections work in a single load with both gaps left open', async () 
   assert.equal(errors.length, 0);
   assert.deepEqual(Array.from(slices, s => s.n), Array.from({ length: 33 }, (_,i) => 7 + i + (i >= 19 ? 2 : 0)));
 });
+
+function cloudStub(n) {
+  const { id, displayName, atlas, plane, sliceId, images } = section(n);
+  const refs = Object.fromEntries(Object.entries(images).map(([k, { blobId, ...meta }]) => [k, meta]));
+  const meta = { atlas: structuredClone(atlas), plane, sliceId };
+  return { id, displayName, atlas, images: refs, __cloudOnly: true,
+    __row: { id, display_name: displayName, meta } };
+}
+
+test('Master mixes local and temporary cloud images without mutating metadata or reading placeholder IDs', async () => {
+  const { masterCandidates, load } = api();
+  const cloud = cloudStub(8);
+  delete cloud.atlas.sectionNumber;
+  const local = section(7), before = structuredClone(cloud);
+  const list = masterCandidates([cloud, local]);
+  assert.deepEqual(Array.from(list, r => r.n), [7, 8]);
+  const persistent = [], temporary = [];
+  const signal = new AbortController().signal;
+  const { slices, errors } = await load(list, {
+    read(id) { persistent.push(id); return read(id); },
+    signal,
+    async openTemporary(project, givenSignal) {
+      assert.equal(project.__row, cloud.__row);
+      assert.equal(givenSignal, signal);
+      return { project: section(8), storage: { getBlob(id) { temporary.push(id); return read(id); } } };
+    }
+  });
+  assert.equal(errors.length, 0);
+  assert.deepEqual(Array.from(slices, r => r.n), [7, 8]);
+  assert.deepEqual(persistent, ['7:1', '7:2', '7:3']);
+  assert.deepEqual(temporary, ['8:1', '8:2', '8:3']);
+  assert.deepEqual(cloud, before);
+});
+
+test('Master excludes held, deleted, incomplete, ambiguous and conflicting rows before any request', async () => {
+  const { masterCandidates, load } = api();
+  const gone = section(8), remote = cloudStub(9), invalid = cloudStub(10), held = cloudStub(11), missing = cloudStub(12);
+  gone.__deletedElsewhere = true;
+  remote.__row.meta.plane = 'sagittal';
+  delete invalid.images.IMMUNO_CH1;
+  held.__row.meta.sliceId = '26';
+  delete missing.__row;
+  const mismatched = cloudStub(14);
+  mismatched.__row.state = { atlas: section(27).atlas };
+  const list = masterCandidates([gone, remote, invalid, held, missing, cloudStub(26), cloudStub(27),
+    section(13), cloudStub(13), mismatched]);
+  assert.equal(list.length, 0);
+  let requests = 0;
+  const result = await load(list, { read() { requests++; }, openTemporary() { requests++; } });
+  assert.equal(requests, 0);
+  assert.deepEqual(Array.from(result.errors, e => e.n).sort(), [10,13]);
+});
+
+test('cloud reads fail closed before fetching pixels for wrong project, changed source or missing storage', async () => {
+  const { masterCandidates, load } = api();
+  const list = masterCandidates([cloudStub(7)]);
+  const wrongId = section(7); wrongId.id = 'elsewhere';
+  const wrongSection = section(26); wrongSection.id = 'id-7';
+  const wrongLabel = section(7); wrongLabel.images.IMMUNO_CH3.label = 'Other';
+  let calls = 0;
+  const unexpected = () => { calls++; };
+  const options = { read: unexpected };
+  for (const project of [wrongId, wrongSection, wrongLabel, section(7, 70), null]) {
+    const result = await load(list, { ...options, openTemporary: async () => ({project, storage: { getBlob: unexpected }}) });
+    assert.equal(result.slices.length, 0);
+    assert.equal(result.errors.length, 1);
+  }
+  for (const openTemporary of [undefined, () => ({ project: section(7) }), () => { throw new Error('offline'); }]) {
+    const result = await load(list, { ...options, openTemporary });
+    assert.equal(result.slices.length, 0);
+    assert.equal(result.errors.length, 1);
+  }
+  assert.equal(calls, 0);
+});
+
+test('abort during temporary retrieval prevents any pixel read or subsequent request', async () => {
+  const { masterCandidates, load } = api();
+  const controller = new AbortController();
+  let requests = 0, reads = 0;
+  await assert.rejects(load(masterCandidates([cloudStub(7), cloudStub(8)]), {
+    signal: controller.signal,
+    read() { reads++; },
+    async openTemporary() {
+      requests++; controller.abort();
+      return { project: section(7), storage: { getBlob() { reads++; } } };
+    }
+  }), { name: 'AbortError' });
+  assert.equal(requests, 1);
+  assert.equal(reads, 0);
+});

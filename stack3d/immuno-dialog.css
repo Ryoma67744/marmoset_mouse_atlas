@@ -1,7 +1,13 @@
 #if3d-open { width:100%; color:#a1efcf; background:#14332f; border-color:#286858; margin:0 0 16px; }
 #if3d, #if3d * { box-sizing:border-box }
-#if3d[hidden], #if3d [hidden], #if3d-open[hidden] { display:none!important }
-#if3d { width:min(1620px,97vw); height:95dvh; max-height:95dvh; max-width:97vw; padding:0; background:#0a1421; color:#e3ecf7; font-size:13px; }
+#open-immuno3d[hidden], #if3d[hidden], #if3d [hidden], #if3d-open[hidden] { display:none!important }
+#if3d::backdrop { background:#050a12e8; }
+#if3d :where(button,select,input[type=number]) { color:#e8edf6; border:1px solid #35445a; border-radius:7px; background:#1b2534; }
+#if3d :where(button) { cursor:pointer; }
+#if3d :where(button):hover { background:#29384b; border-color:#50657e; }
+#if3d :where(button,select,input):focus-visible { outline:2px solid #85b7ff; outline-offset:2px; }
+#if3d input[type=number], #if3d input[type=range] { min-width:0; width:100%; }
+#if3d { margin:auto; color-scheme:dark; border:1px solid #3a506b; border-radius:12px; line-height:1.5; width:min(1620px,97vw); height:95dvh; max-height:95dvh; max-width:97vw; padding:0; background:#0a1421; color:#e3ecf7; font-size:13px; }
 #if3d[open] { display:flex; flex-direction:column; }
 #if3d button,#if3d select { font-size:12px; padding:6px 10px; }
 #if3d label { color:#d4deeb; font-size:12px; }
@@ -31,7 +37,7 @@
 #if3d-strip { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; align-items:center; }
 #if3d-strip span { padding:4px; font-size:11px; }
 #if3d #if3d-strip button { padding:3px; min-width:30px; font-size:12px; }
-#if3d-strip button[aria-pressed=true] { background:#9fdfcc; color:#09352e; font-weight:700; }
+#if3d #if3d-strip button[aria-pressed=true] { background:#9fdfcc; color:#09352e; font-weight:700; }
 #if3d-strip .if3-off { text-decoration:line-through; opacity:.6; }
 #if3d .if3-channel { position:relative; display:grid; grid-template-columns:minmax(83px,1.55fr) repeat(3,minmax(51px,1fr)); gap:6px; align-items:center; margin:8px 0; font-size:11px; color:#a4b6c9; }
 #if3d .if3-channel label { white-space:nowrap; font-weight:600; }

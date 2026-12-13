@@ -59,8 +59,9 @@
   const copyPose = ({dx,dy,angle}) => ({ dx, dy, angle });
   const fields = [['dx','dx'],['dy','dy'],['rotation','angle']];
   let lastView = null;
-  function open(items, currentNumber) {
+  function open(items, currentNumber, { openTemporary } = {}) {
     if (document.getElementById('if3d') || !items.length) return;
+    const controller = new AbortController();
     const root = document.createElement('dialog');
     root.id = 'if3d'; root.setAttribute('aria-labelledby','if3d-title');
     root.innerHTML = template;
@@ -75,6 +76,8 @@
     function close() {
       if (!active) return;
       active = false;
+      controller.abort();
+      unsubscribe?.();
       if (scene && view && slices) lastView = ImmunoView.pack(slices, view);
       if (frame != null) cancelAnimationFrame(frame);
       resize?.disconnect(); scene?.destroy();
@@ -84,6 +87,9 @@
       if (root.open) root.close();
       root.remove();
     }
+    const unsubscribe = g.Cloud?.subscribeSessionChanges?.(({ signedIn }) => {
+      if (!signedIn) { close(); lastView = null; }
+    });
     $('close').onclick = close;
     root.oncancel = ev => { ev.preventDefault(); close(); };
     root.onclose = close;
@@ -92,6 +98,12 @@
     root.showModal();
     $('progress').max = items.length; $('progress').value = 0;
     $('message').textContent = '3色の原画像を切片ごとに確認します。閉じると読み込みを中止します。';
+    if (openTemporary) {
+      const remote = items.filter(item => item.project.__cloudOnly).length;
+      $('message').textContent = '端末の版 ' + (items.length - remote) + '切片。' +
+        (remote ? '未取得の' + remote + '切片はクラウドから1切片ずつ一時取得します。通信量にご注意ください。' : '') +
+        '閉じると次の切片の取得を中止します。';
+    }
     $('status').textContent = '免染データを準備中…';
     function previewInfo() {
       const s = current();
@@ -248,6 +260,7 @@
     }
     async function start() {
       const result = await ImmunoStack.load(items, {
+        openTemporary, signal: controller.signal,
         cancelled: () => !active,
         onProgress({completed,total,n}) {
           if (!active) return;

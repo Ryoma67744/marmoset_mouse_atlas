@@ -7,6 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Marmoset / Mouse Brain Atlas — Master</title>
+    <link rel="stylesheet" href="stack3d/immuno-dialog.css?v=2.58.0">
     <link rel="stylesheet" href="lib/section-gallery.css?v=2.37.1">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -187,6 +188,7 @@
                         <label class="text-xs">表示するAtlas
                             <select id="atlas-series-filter" class="btn" aria-label="Atlas series"><option value="">All series</option></select>
                         </label>
+                        <button id="open-immuno3d" type="button" class="btn" aria-haspopup="dialog" hidden>免染3D</button>
                         <input type="file" id="zip-input" accept=".zip,application/zip" class="hidden">
                         <button class="btn" onclick="document.getElementById('zip-input').click()">ZIP を読み込む</button>
                         <button id="immuno-batch-open" class="btn hidden" aria-haspopup="dialog">免染チャンネル一括追加</button>
@@ -303,6 +305,13 @@
     <script src="lib/section-edge-mask.js"></script>
     <script src="lib/stack3d-high-value-mask.js?v=2.44.0"></script>
     <script src="lib/stack3d.js?v=2.51.0"></script>
+    <script src="lib/immuno-quant.js?v=2.57.0"></script>
+    <script src="lib/immuno-native.js?v=2.57.0"></script>
+    <script src="lib/immuno-stack.js?v=2.58.0"></script>
+    <script src="lib/immuno-pose.js?v=2.58.0"></script>
+    <script src="lib/immuno-view.js?v=2.58.0"></script>
+    <script src="stack3d/immuno-renderer.js?v=2.58.0"></script>
+    <script src="stack3d/immuno-dialog.js?v=2.58.0"></script>
     <script src="lib/section-gallery-data.js?v=2.56.0"></script>
     <script src="lib/section-gallery.js?v=2.37.1"></script>
     <script>
@@ -1150,6 +1159,16 @@
             for (const [id, label] of series) select.add(new Option(label, id));
             select.value = currentSeriesId;
             rememberSeries();
+            const open = document.getElementById('open-immuno3d');
+            const items = masterImmunoCandidates();
+            open.hidden = !items.length;
+            if (items.length) {
+                const remote = items.filter(item => item.project.__cloudOnly).length;
+                open.textContent = '免染3D（全' + items.length + '切片）';
+                open.title = 'この系列の対象切片を表示します。' + (remote
+                    ? '未取得の' + remote + '切片はクラウドから順に一時取得します。通信量にご注意ください。'
+                    : '端末にある免染を使います。');
+            }
         }
         document.getElementById('atlas-series-filter').addEventListener('change', event => {
             currentSeriesId = event.target.value;
@@ -1176,6 +1195,24 @@
         function selectedIds() {
             return [...document.querySelectorAll('#project-list input.sel:checked')].map(c => c.value);
         }
+        // Start directly from the list. Never start a bulk MSI import to show fluorescence.
+        function masterImmunoCandidates() {
+            if (currentSeriesId !== 'mouse_tissue_1set' || !window.ImmunoStack?.masterCandidates ||
+                !window.ImmunoDialog || !window.ImmunoNative || !window.Stack3D) return [];
+            return ImmunoStack.masterCandidates(cache.projects);
+        }
+        document.getElementById('open-immuno3d').addEventListener('click', () => {
+            const items = masterImmunoCandidates();
+            if (!items.length) return;
+            ImmunoDialog.open(items, null, {
+                openTemporary(project, signal) {
+                    return ProjectSync.openTemporary(project.id, {
+                        storage: ProjectStorage, cloud: Cloud, zip: ZipIO, signal,
+                        expectedRow: project.__row, requireAbsent: true, pendingFolderChanges: readFolderChanges
+                    });
+                }
+            });
+        });
         document.getElementById('open-stack3d').addEventListener('click', event => {
             try {
                 const ids = selectedIds();
@@ -3595,6 +3632,7 @@
 
         // ---- ログイン画面 ----------------------------------------------------
         function showGate(msg) {
+            document.getElementById('if3d')?.close();
             const gate = document.getElementById('cloud-gate');
             gate.classList.remove('hidden');
             const err = document.getElementById('cloud-gate-error');

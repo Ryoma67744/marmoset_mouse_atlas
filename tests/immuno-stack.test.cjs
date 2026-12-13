@@ -5,7 +5,30 @@ const fs = require('node:fs/promises');
 const { startBrowserHarness, seedViewerProject } = require('./browser-harness.cjs');
 const utif = require.resolve('utif/UTIF.js');
 
-async function setup(t, numbers) {
+// Publish the fixture bytes under different, absent project IDs on the mock
+// service. Only the metadata reaches Master until openTemporary is called.
+function mockRemoteIF() {
+  const records = new Map(), readBytes = ProjectStorage.getBlob.bind(ProjectStorage);
+  window.ifTemporary = [];
+  Cloud.configured = Cloud.signedIn = () => true;
+  Cloud.listProjects = async () => {
+    const rows = [];
+    for (const p of await ProjectStorage.listProjects()) {
+      p.id = 'remote-' + p.id;
+      records.set(p.id, p);
+      rows.push({ id:p.id, display_name:p.displayName, folder_path:[], updated_at:p.updatedAt,
+        bundle_path:p.id + '/v1.zip', bundle_rev:1, meta:Cloud.metaOf(p), state:Cloud.stateOf(p) });
+    }
+    return rows;
+  };
+  ProjectSync.openTemporary = async (id, options) => {
+    window.ifTemporary.push({ id, expected:options.expectedRow?.id, requireAbsent:options.requireAbsent,
+      present:!!(await ProjectStorage.getProject(id)) });
+    return { project:records.get(id), row:options.expectedRow, storage:{getBlob:readBytes} };
+  };
+}
+
+async function setup(t, numbers, master = false) {
   const h = await startBrowserHarness();
   t.after(() => h.close());
   const { page, baseURL } = h;
@@ -46,9 +69,16 @@ async function setup(t, numbers) {
   await page.route('**/lib/cloud-config.js', route => route.fulfill({
     contentType: 'application/javascript', body: 'window.CLOUD_CONFIG = {};'
   }));
-  await page.goto(baseURL + '/stack3d/index.html?series=mouse_tissue_1set');
-  await page.waitForFunction(count => window.__stack3dReady && window.Atlas3D?.sections.length === count, numbers.length);
-  // Start measuring reads once the existing MSI workspace has finished loading.
+  if (master === 'remote') {
+    const sync = await fs.readFile(require.resolve('../lib/project-sync.js'), 'utf8');
+    await page.route(url => url.origin === baseURL && url.pathname === '/lib/project-sync.js', route => route.fulfill({
+      contentType:'application/javascript', body:sync + '\n;(' + mockRemoteIF.toString() + ')();'
+    }));
+  }
+  await page.goto(baseURL + (master ? '/index.html' : '/stack3d/index.html') + '?series=mouse_tissue_1set');
+  if (master) await page.locator('#open-immuno3d').waitFor();
+  else await page.waitForFunction(count => window.__stack3dReady && window.Atlas3D?.sections.length === count, numbers.length);
+  // Only record the reads triggered by opening the IF workspace.
   await page.evaluate(() => {
     window.ifBlobReads = [];
     const getBlob = ProjectStorage.getBlob.bind(ProjectStorage);
@@ -60,8 +90,8 @@ async function setup(t, numbers) {
   return { ...h, original };
 }
 
-async function openIF(page) {
-  await page.locator('#if3d-open').click();
+async function openIF(page, button = '#if3d-open') {
+  await page.locator(button).click();
   await page.locator('#if3d').waitFor();
   await page.waitForFunction(() => /2\s*切片/.test(document.querySelector('#if3d-status')?.textContent) &&
     document.querySelectorAll('#if3d-slice option').length === 2);
@@ -130,6 +160,37 @@ test('an MSI series with only held or mismatched IF acquisitions keeps its ordin
   { timeout: 60000 }, async t => {
     const { page, original, errors } = await setup(t, [26, 27, 29]);
     assert.equal(await page.locator('#if3d-open').isVisible(), false);
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('Master opens IF 3D directly without reading MSI rasters, held sections, or mixed channels',
+  { timeout: 60000 }, async t => {
+    const { page, original, errors } = await setup(t, [27, 26, 29, 25, 28], true);
+    const masterUrl = page.url();
+    await openIF(page, '#open-immuno3d');
+    await page.locator('#if3d-canvas').waitFor();
+    const expected = original.filter(p => [25, 28].includes(p.atlas.sectionNumber))
+      .flatMap(p => Object.values(p.images).map(image => image.blobId));
+    assert.deepEqual(new Set(await page.evaluate(() => window.ifBlobReads)), new Set(expected));
+    await page.locator('#if3d-close').click();
+    await page.locator('#if3d').waitFor({ state: 'hidden' });
+    assert.equal(page.url(), masterUrl);
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('Master requests only the two eligible remote IF projects as temporary, revision-guarded reads',
+  { timeout: 60000 }, async t => {
+    const { page, original, errors } = await setup(t, [25, 26, 27, 28, 29], 'remote');
+    assert.deepEqual(await page.evaluate(() => window.ifTemporary), []);
+    await openIF(page, '#open-immuno3d');
+    const requested = await page.evaluate(() => window.ifTemporary);
+    assert.deepEqual(requested, ['remote-stack-if-25', 'remote-stack-if-28'].map(id => ({
+      id, expected:id, requireAbsent:true, present:false
+    })));
+    await page.locator('#if3d-close').click();
+    await page.locator('#if3d').waitFor({ state: 'hidden' });
     assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
     assert.deepEqual(errors, []);
   });
