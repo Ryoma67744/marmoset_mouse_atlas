@@ -54,7 +54,7 @@ function sample(n, overrides) {
   s.values.G.fill(100 + n); return s;
 }
 function options() {
-  const channel = { enabled: true, low: 0, high: 255, threshold: 0 };
+  const channel = { enabled: true, high: 255 };
   return { channels: { G: { ...channel }, R: { ...channel }, B: { ...channel } }, spacing: 4, opacity: 0.6 };
 }
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, [a, b].join(' != '));
@@ -83,16 +83,16 @@ test('native planes preserve scale, missing indices and order from either side, 
   app.destroy();
 });
 
-test('transfer uses fractional means before threshold, handles mixtures and never changes the source', () => {
+test('transfer keeps weak fractional means, handles mixtures and never changes the source', () => {
   const h = harness(), app = create(h.main), s = sample(12), settings = options();
-  s.values.G.set([10, 10.75, 11, 12, 20, 255]); s.values.R[3] = 255; s.values.B[3] = 10;
+  s.values.G.set([0, 1/1024, 7.25, 12, 20, 255]); s.values.R[3] = 255; s.values.B[3] = 10;
   const snapshot = structuredClone(s);
   settings.channels.G = { enabled: true, low: 10, high: 20, threshold: 11 };
   app.render([s], settings); h.flush();
   const first = h.tiles[0], bytes = first.ctx.output.data;
-  assert.deepEqual([...bytes.slice(0,8)], Array(8).fill(0));
-  assert.deepEqual([...bytes.slice(8,12)], [0,255,0,26]);
-  assert.deepEqual([...bytes.slice(12,16)], [255,51,10,255]);
+  assert.deepEqual([...bytes.slice(0,8)], [0,0,0,0,0,255,0,1]);
+  assert.deepEqual([...bytes.slice(8,12)], [0,255,0,92]);
+  assert.deepEqual([...bytes.slice(12,16)], [255,153,10,255]);
   assert.deepEqual([...bytes.slice(16)], [0,255,0,255,0,255,0,255]);
   settings.channels.G.enabled = false;
   app.render([s], settings); h.flush();
@@ -126,8 +126,28 @@ test('numeric points use true partial block centers, leave gaps and do not round
   assert.equal(green(92,65), 20);
   assert.equal(green(50,40), 20);
   assert.equal(s.values.G[5], 153.25);
+  const previous = green(83,57);
   settings.channels.G.threshold = 154; app.render([s], settings); h.flush();
-  assert.equal(h.ctx.output.data[4 * (57 * width + 83) + 1], 20);
+  assert.equal(green(83,57), previous);
+  s.values.G[5] = 7;
+  app.render([{...s}], settings); h.flush();
+  assert.ok(h.ctx.output.data[4 * (57 * width + 83) + 1] > 20);
+  app.destroy();
+});
+
+test('preview and planes share the zero-based transfer in every single channel', () => {
+  const h = harness(), app = create(h.main), settings = options();
+  for (const [i,k] of ['R','G','B'].entries()) {
+    const s = sample(25);
+    s.values[k].set([0,1/1024,7.9853515625,8,40,80]);
+    settings.channels = { [k]: { enabled:true, high:40, low:12, threshold:18 } };
+    paintPreview(h.main, s, settings);
+    const preview = h.tiles.at(-1).ctx.output.data;
+    app.render([s],settings); h.flush();
+    assert.deepEqual(h.tiles.at(-1).ctx.output.data, preview);
+    assert.deepEqual([...preview.filter((_,j) => j%4===3)], [0,1,51,51,255,255]);
+    assert.equal(preview[8+i],255);
+  }
   app.destroy();
 });
 

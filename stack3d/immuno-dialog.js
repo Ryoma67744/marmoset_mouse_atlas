@@ -4,9 +4,8 @@
   const stains = [['G','TH','緑'], ['R','TPH2','赤'], ['B','Hoechst','青']];
   const channelRows = stains.map(([k, label, color]) =>
     '<div class="if3-channel"><label><input type="checkbox" id="if3d-' + k + '">' + label + '</label>' +
-      ['low','high','threshold'].map((field,i) => '<input id="if3d-' + k + '-' + field +
-        '" type="number" min="' + (i === 1 ? 1 : 0) + '" max="' + (i ? 255 : 254) +
-        '" aria-label="' + label + ' ' + ['表示下限','表示上限','閾値'][i] + '">').join('') +
+      '<span>0 〜</span><input id="if3d-' + k + '-high" type="number" min="1" max="255"' +
+        ' aria-label="' + label + ' 表示上限">' +
       '<span class="if3-ramp if3-' + k + '" title="' + color + '"></span></div>'
   ).join('');
   const template = [
@@ -27,9 +26,9 @@
     '</div>',
     '<div class="if3-sidebar">',
     '<h3>染色と強度 <span>8 bit ・ 0〜255</span></h3>',
-    '<div class="if3-channel"><span>表示色</span><span>下限</span><span>上限</span><span>閾値</span></div>',
+    '<div class="if3-channel"><span>表示色</span><span></span><span>表示上限</span></div>',
     channelRows,
-    '<p>原寸32 × 32画素の平均。閾値未満は非表示です。下限以下は透明、上限以上は最大の明るさになります。</p>',
+    '<p>3Dとプレビューは32 × 32画素の平均を閾値処理なしで表示します。0は透明で、上限以上は最大の明るさになります。</p>',
     '<div class="if3-row"><button id="if3d-full">全色 0〜255</button><button id="if3d-reset">初期の濃淡</button></div>',
     '<label class="if3-slider">不透明度<input id="if3d-opacity" type="range" min="0" max="100"><output id="if3d-opacity-out"></output></label>',
     '<label class="if3-slider">表示間隔<input id="if3d-spacing" type="range" min="32" max="600"><output id="if3d-spacing-out"></output></label>',
@@ -117,7 +116,7 @@
       previewInfo();
       $('legend').textContent = stains.filter(([k]) => view.channels[k].enabled).map(([k,label]) => {
         const c = view.channels[k];
-        return label + ' ' + c.low + '–' + c.high + '  (≥' + c.threshold + ')';
+        return label + ' 0–' + c.high;
       }).join('　');
       $('status').textContent = slices.length + '切片　·　表示 ' + shown.length + '枚';
     }
@@ -144,7 +143,7 @@
     function sync() {
       for (const [key] of stains) {
         const c = view.channels[key]; $(key).checked = c.enabled;
-        for (const f of ['low','high','threshold']) $(key + '-' + f).value = c[f];
+        $(key + '-high').value = c.high;
       }
       $('mode').value = view.mode; $('opacity').value = Math.round(view.opacity * 100);
       $('spacing').value = view.spacing;
@@ -199,21 +198,18 @@
           }
           view.channels[key].enabled = $(key).checked; alertUser(); redraw();
         };
-        for (const f of ['low','high','threshold']) {
-          const input = $(key + '-' + f);
-          input.oninput = () => {
-            const value = input.valueAsNumber, c = view.channels[key];
-            if (!input.validity.valid || !Number.isInteger(value) ||
-              (f === 'low' && value >= c.high) || (f === 'high' && value <= c.low)) {
-              alertUser('0〜255の整数で、下限より上限を大きく設定してください。'); return;
-            }
-            c[f] = value; alertUser(); redraw();
-          };
-          input.onchange = () => { input.oninput(); input.value = view.channels[key][f]; };
-        }
+        const input = $(key + '-high');
+        input.oninput = () => {
+          const value = input.valueAsNumber;
+          if (!input.validity.valid || !Number.isInteger(value)) {
+            alertUser('表示上限は1〜255の整数で指定してください。'); return;
+          }
+          view.channels[key].high = value; alertUser(); redraw();
+        };
+        input.onchange = () => { input.oninput(); input.value = view.channels[key].high; };
       }
       $('full').onclick = () => {
-        Object.values(view.channels).forEach(c => Object.assign(c,{low:0,high:255,threshold:0}));
+        for (const c of Object.values(view.channels)) c.high = 255;
         alertUser(); sync();
       };
       $('reset').onclick = () => {
