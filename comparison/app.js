@@ -93,7 +93,7 @@
   }
   function decodeSparse(value,n){if(!value||!Array.isArray(value.indices)||!Array.isArray(value.values)||value.indices.length!==value.values.length)throw Error('APIから発現配列を取得できませんでした');const dense=new Array(n).fill(0),seen=new Set();for(let i=0;i<value.indices.length;i++){const index=value.indices[i],v=value.values[i];if(!Number.isInteger(index)||index<0||index>=n||seen.has(index)||!Number.isFinite(v)||v<0)throw Error('発現データと座標が一致しません');seen.add(index);dense[index]=v;}return dense;}
   async function request(url,options={}){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);try{const r=await fetch(url,{...options,signal:controller.signal,credentials:'omit'});let data;try{data=await r.json();}catch{throw Error('データサーバーの応答を読み取れません');}if(!r.ok)throw Error(data.error?.message||data.message||(typeof data.error==='string'?data.error:'データ取得に失敗しました（'+r.status+'）'));return data;}catch(e){if(e.name==='AbortError')throw Error('取得がタイムアウトしました。再試行できます。');throw e;}finally{clearTimeout(timer);}}
-  async function refreshCatalog(id){if(bundledSections.has(id))return;if(catalogRequests.has(id))return catalogRequests.get(id);const p=(async()=>{try{const result=await request(direct?upstream+'schema?id='+encodeURIComponent('MBCSTA_'+id):'/api/catalog?section='+id);const genes=direct?result.var:result.genes;if(!Array.isArray(genes)||!genes.length||genes.some(g=>typeof g!=='string'))throw Error('遺伝子一覧の形式が正しくありません');catalogs[id]=genes;refreshUnion();if(state.section===id){render();ensureGenes(id);}}catch(e){if(state.section===id)announce('保存済みの遺伝子一覧を使用中。一覧の更新に失敗しました：'+e.message,true);}finally{catalogRequests.delete(id);}})();catalogRequests.set(id,p);return p;}
+  async function refreshCatalog(id){if(bundledSections.has(id))return;if(catalogRequests.has(id))return catalogRequests.get(id);const p=(async()=>{try{const result=await request(direct?upstream+'schema?id='+encodeURIComponent('MBCSTA_'+id):'/api/catalog?section='+id);const genes=direct?result.var:result.genes;if(!Array.isArray(genes)||!genes.length||genes.some(g=>typeof g!=='string'))throw Error('遺伝子一覧の形式が正しくありません');catalogs[id]=[...new Set([...catalogs[id],...genes])];refreshUnion();if(state.section===id){render();ensureGenes(id);}}catch(e){if(state.section===id)announce('保存済みの遺伝子一覧を使用中。一覧の更新に失敗しました：'+e.message,true);}finally{catalogRequests.delete(id);}})();catalogRequests.set(id,p);return p;}
   async function fetchGenes(id,genes){
     if(id==='T462')return unifiedSt.fetchGenes(genes);
     if(id==='T503'){
@@ -104,7 +104,37 @@
       return (await corticalReader).fetchGenes(genes);
     }
     const n=sections[id].x.length;if(direct){const result=await request(upstream+'data',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'MBCSTA_'+id,embedding:[{name:'spatial'}],values:{measures:genes}})});const coords=result.embeddings?.[0]?.coordinates;if(!coords||coords.spatial_1?.length!==n||coords.spatial_2?.length!==n||coords.spatial_1.some((v,i)=>v!==sections[id].x[i])||coords.spatial_2.some((v,i)=>v!==sections[id].y[i]))throw Error('公開データの座標が保存済みの切片と一致しません');return Object.fromEntries(genes.map(g=>[g,{status:'ready',values:decodeSparse(result.values?.[g],n)}]));}const result=await request('/api/expression?section='+id+'&genes='+encodeURIComponent(genes.join(',')));if(result.section!==id||result.n!==n)throw Error('返却された切片と座標数を確認できません');return result.genes;}
-  function ensureGenes(id,{retry=false}={}){if(!ready)return;const pending=state.visible.filter(g=>{const e=entry(id,g);return e.status==='idle'||(retry&&e.status==='error');});for(let i=0;i<pending.length;i+=12){const batch=pending.slice(i,i+12);for(const g of batch)expressionCache.set(key(id,g),{status:'loading'});const requestKey=id+'|'+batch.join(',');if(requests.has(requestKey))continue;const p=(async()=>{try{const result=await fetchGenes(id,batch);for(const g of batch){const r=result?.[g];if(r?.status==='unavailable'){expressionCache.set(key(id,g),{status:'unavailable'});continue;}if(r?.status!=='ready'||!Array.isArray(r.values)||r.values.length!==sections[id].x.length)throw Error(g+'の発現配列を確認できません');expressionCache.set(key(id,g),makeReady(r.values));}if(state.section===id)announce(batch.join('・')+'の実データを読み込みました。');}catch(e){for(const g of batch){if(entry(id,g).status==='loading')expressionCache.set(key(id,g),{status:'error',message:e.message});}if(state.section===id)announce('発現値を取得できませんでした。再試行してください。'+e.message,true);}finally{requests.delete(requestKey);if(state.section===id)render();}})();requests.set(requestKey,p);}if(pending.length&&state.section===id)render();}
+  function ensureGenes(id,{retry=false}={}){
+    if(!ready)return;
+    const pending=state.visible.filter(g=>{const e=entry(id,g);return e.status==='idle'||(retry&&e.status==='error');});
+    for(let i=0;i<pending.length;i+=12){
+      const batch=pending.slice(i,i+12),requestKey=id+'|'+batch.join(',');
+      if(requests.has(requestKey))continue;
+      const loading={status:'loading'};
+      for(const g of batch)expressionCache.set(key(id,g),loading);
+      const p=(async()=>{
+        try{
+          const result=await fetchGenes(id,batch),received=[];
+          for(const g of batch){
+            // A verified local ROI panel may have populated the map during this request.
+            if(expressionCache.get(key(id,g))!==loading)continue;
+            const r=result?.[g];
+            if(r?.status==='unavailable'){expressionCache.set(key(id,g),{status:'unavailable'});continue;}
+            if(r?.status!=='ready'||!Array.isArray(r.values)||r.values.length!==sections[id].x.length)throw Error(g+'の発現配列を確認できません');
+            expressionCache.set(key(id,g),makeReady(r.values));
+            received.push(g);
+          }
+          if(state.section===id&&received.length)announce(received.join('・')+'の実データを読み込みました。');
+        }catch(e){
+          const failed=batch.filter(g=>expressionCache.get(key(id,g))===loading);
+          for(const g of failed)expressionCache.set(key(id,g),{status:'error',message:e.message});
+          if(state.section===id&&failed.length)announce('発現値を取得できませんでした。再試行してください。'+e.message,true);
+        }finally{requests.delete(requestKey);if(state.section===id)render();}
+      })();
+      requests.set(requestKey,p);
+    }
+    if(pending.length&&state.section===id)render();
+  }
   function displayNumber(v){return Number.isInteger(v)?v.toLocaleString():Number(v.toPrecision(4)).toString();}
   const stRangeStorage='marmoset-st-display-ranges-v1',stRanges=new Map();
   try{const saved=JSON.parse(localStorage.getItem(stRangeStorage)||'{}');for(const [id,value] of Object.entries(saved)){if(id.length>300||!value||!['auto','p99','manual'].includes(value.mode))continue;if(value.mode==='manual'&&(!Number.isFinite(value.min)||!Number.isFinite(value.max)||value.min<0||value.min>=value.max))continue;stRanges.set(id,{mode:value.mode,min:value.min,max:value.max,scale:value.scale==='log1p'?'log1p':'linear'});}}catch{}
@@ -284,6 +314,7 @@
     $('mx-st-data-note').textContent=unified
       ?'ST：RNAカウント · 皮質＋視床・線条体 · MSIとの位置合わせ未実施'
       :state.section==='T503'?'ST：皮質7,205 binのRNAカウント · 層別表はbinごとのCP10k'
+      :state.mode==='gene'&&entry(state.section,state.active)?.verified?'ST：検証済みRNAカウント · ROI集計はbinごとのCP10k · MSIとの位置合わせ未実施'
       :'ST：公開viewerの皮質データ（正規化未確認） · MSIとの位置合わせ未実施';
   }
   function render(){renderStCoverage();syncStInspection();renderMsiRois();const m=meta[state.section],s=sections[state.section];$('mx-section-name').textContent=m.st;$('mx-section-context').textContent=m.area+' · Coronal'+(catalogs[m.st]?' · 空間図カタログ '+catalogs[m.st].length.toLocaleString('ja-JP')+' 遺伝子':'');$('mx-pair-select').value=state.section;$('mx-msi-id').textContent=m.section;$('mx-st-id').textContent=m.st;$('mx-atlas-link').href=m.app_url;window.MSI_ST_ROUTE?.update(state.section,msiSourceId);$('mx-st-link').href=m.st_url;$('mx-st-mode').value=state.mode;$('mx-mappings').hidden=!state.mappings;$('mx-mapping-toggle').setAttribute('aria-expanded',String(state.mappings));$('mx-library').hidden=!state.library;$('mx-library-toggle').setAttribute('aria-expanded',String(state.library));$('mx-library-toggle').textContent=state.library?'遺伝子リストを閉じる':'＋ 全遺伝子から追加';$('mx-gene-count').textContent=state.visible.length+'遺伝子';$('mx-set-label').textContent=state.visible.length===defaults.length&&defaults.every(g=>state.visible.includes(g))?'推奨セット':'カスタムセット';$('mx-all-hidden').hidden=state.visible.length>0;
@@ -335,7 +366,11 @@
     reset:()=>showLayerRoi(activeLayerRegion),
     source(id){msiSourceId=id; loadMsiSection();render();},
     cache(s,panel){
-      for(const [gene,values] of Object.entries(panel)) expressionCache.set(key(s.id,gene),makeReady(values));
+      if(!Object.keys(panel).length)return;
+      for(const [gene,values] of Object.entries({...s.genes,...panel})){
+        expressionCache.set(key(s.id,gene),{...makeReady(values),verified:true});
+      }
+      if(state.section===s.id)render();
     },
     focus(kind,name){
       if(kind==='MSI') {analysisMolecule=name; msiViewer?.showMolecule(name);syncLayerPanel();}

@@ -161,3 +161,43 @@ test('ROI deep link validates JSON before restoring, and exports consistent Exce
   assert.match(csv, /V1,T503,HTR2A,[0-9.]+,2041,2483,/);
   assert.deepEqual(errors, []);
 });
+
+test('a late viewer response cannot replace the verified T512 ROI map or remove its genes', async t => {
+  const h = await startBrowserHarness();
+  t.after(() => h.close());
+  const { page, baseURL, errors } = h;
+  await page.addInitScript(() => {
+    localStorage.setItem('marmoset-st-explorer-v2', JSON.stringify({
+      section:'T512', visible:['HTR1B'], active:'HTR1B', mode:'gene'
+    }));
+    const original = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      if (String(url).includes('/stomics/api/explore/api/schema')) return Response.json({ var:['DRD1'] });
+      if (!String(url).endsWith('/stomics/api/explore/api/data')) return original(url,opts);
+      await new Promise(resolve => { window.releaseViewer = resolve; });
+      const bytes = Uint8Array.from(atob(window.MARMOSET_BOOTSTRAP), c => c.charCodeAt(0));
+      const payload = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+      const s = payload.sections.find(item => item.id === 'T512');
+      const reply = Response.json({
+        embeddings:[{ coordinates:{ spatial_1:s.x, spatial_2:s.y } }],
+        values:{ HTR1B:{ indices:[], values:[] } }
+      });
+      const decode = reply.json.bind(reply);
+      reply.json = async () => {
+        const data = await decode();
+        setTimeout(() => { window.viewerDone = true; }, 0);
+        return data;
+      };
+      return reply;
+    };
+  });
+  await page.goto(baseURL + '/comparison/index.html?st=T512&view=roi');
+  await page.locator('#rc-run:enabled').waitFor();
+  const before = await page.locator('#mx-st-stat').innerText();
+  assert.match(before, /値>0/);
+  assert.match(await page.locator('#mx-st-data-note').innerText(), /検証済みRNAカウント/);
+  await page.evaluate(() => window.releaseViewer());
+  await page.waitForFunction(() => window.viewerDone);
+  assert.equal(await page.locator('#mx-st-stat').innerText(), before);
+  assert.deepEqual(errors, []);
+});
