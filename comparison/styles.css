@@ -161,3 +161,14 @@
   #marmoset-st-mock .mx-analysis th:first-child { width:25%; }
   #marmoset-st-mock .mx-analysis td button { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }
 }
+
+#mx-extra-note, #mx-pair-status {
+  padding: 10px 14px;
+  margin: 8px 0 12px;
+  border-left: 3px solid var(--mx-accent, #168675);
+  background: color-mix(in srgb, var(--mx-accent, #168675) 7%, transparent);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+#rc-normal:disabled { opacity: .5; cursor: not-allowed; }

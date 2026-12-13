@@ -591,7 +591,7 @@
             link.setAttribute('aria-disabled', String(!href));
             if (href) {
                 link.href = href;
-                link.title = 'この切片に対応する皮質の層別データを新しいタブで開きます。';
+                link.title = pair.autoAreas ? '対応するST切片と独立したROIを比較します。' : 'この切片に対応する皮質の層別データを新しいタブで開きます。';
                 status.textContent = pair.section + '（ST ' + pair.st + '）';
             } else {
                 link.removeAttribute('href');

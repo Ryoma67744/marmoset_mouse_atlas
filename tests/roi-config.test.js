@@ -25,6 +25,26 @@ test('ROI comparison rejects stale inputs, geometry, unsupported assignments and
     assert.throws(()=>cfg.validate({...settings,groups:[{...settings.groups[0],...change}]},context));
   }
 });
+test('old settings remain readable and v2 binds union labels, per-group layers and automatic provenance',()=>{
+  const legacy={...settings,format:'atlas-msi-st-roi-v1'};
+  assert.equal(cfg.validate(legacy,context),legacy);
+  const groups=[
+    settings.groups[0],
+    {name:'全域',area:'V1',areas:['V1','V2'],ids:[],roiId:null,layer:'all'},
+    {name:'V2 L4',area:'V2',ids:[],roiId:null,layer:'L4',autoKey:'anatomy-v1/T503/V2/L4'}
+  ];
+  const current={...settings,groups,selected:7};
+  assert.equal(current.format,'atlas-msi-st-roi-v2');
+  assert.deepEqual(cfg.validate(JSON.parse(JSON.stringify(current)),context),current);
+  assert.throws(()=>cfg.validate({...current,selected:8},context),/選択列/);
+  assert.throws(()=>cfg.validate({...legacy,groups},context),/旧形式/);
+  for (const change of [{areas:[]},{areas:['V1','V1']},{areas:['V1','Cd']},{areas:['V2','V1']},
+    {layer:'L9'},{layer:'layers'},{autoKey:''},{autoKey:'x'.repeat(161)}]) {
+    assert.throws(()=>cfg.validate({...current,selected:0,groups:[{...groups[1],...change}]},context));
+  }
+  const stOnly={...current,groups:groups.slice(1),selected:1,fingerprint:null};
+  assert.equal(cfg.validate(stOnly,{...context,msi:null}),stOnly);
+});
 test('gene sets keep pasted order and unmatched symbols, de-duplicate aliases and never silently truncate',()=>{
   const catalog=new Set(['HTR2A','HTR1B','X1']);
   assert.deepEqual(cfg.parseGenes('htr1B, ＨＴＲ２Ａ\nHTR1B、U0',catalog),['HTR1B','HTR2A','U0']);

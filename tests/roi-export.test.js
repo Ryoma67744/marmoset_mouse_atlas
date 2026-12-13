@@ -107,6 +107,78 @@ test('CSV archive quotes names, neutralizes formula strings and preserves negati
   assert.ok(st.includes(",'-3,"));
 });
 
+test('ST-only and union exports preserve filters, automatic provenance, and NA with a nonzero bin count', async t => {
+  setup(t);
+  const report = example();
+  const key = 'anatomy-v1/T503/V2/L2';
+  const groups = [
+    { name: 'V1+V2', area: 'V1', areas: ['V1', 'V2'], roiId: 'id1', layer: 'L1', ids: [] },
+    { name: 'V2 ST', area: 'V2', layer: 'L2', roiId: null, ids: [], autoKey: key }
+  ];
+  report.settings.groups = groups;
+  Object.assign(report.columns[0], { group: 'V1+V2', areas: groups[0].areas });
+  Object.assign(report.columns[1], { group: 'V2 ST', roiId: null, area: 'V2', autoKey: key, bins: 30, reason: '',
+    expression: { HTR2A: { mean: null, n: null, reason: 'ST原カウント未検証' } } });
+  const snapshot = tables(report, when);
+  const book = XLSX.read(workbook(snapshot), { type: 'array' });
+  const read = name => XLSX.utils.sheet_to_json(book.Sheets[name], { defval: null });
+  const [union, stOnly] = read('対応表');
+  assert.deepEqual(JSON.parse(union.st_areas_json), ['V1', 'V2']);
+  assert.equal(union.st_area, 'V1 ∪ V2');
+  assert.equal(union.st_only, 0);
+  assert.equal(stOnly.st_only, 1);
+  assert.equal(stOnly.layer, 'L2');
+  assert.equal(stOnly.auto_key, key);
+  const row = read('ST').find(r => r.scope_id === stOnly.scope_id);
+  assert.equal(row.selected_bins, 30);
+  assert.equal(row.eligible_bins, null);
+  assert.equal(row.mean_cp10k, null);
+  assert.match(row.reason, /未検証/);
+  assert.match(read('MSI').find(r => r.scope_id === stOnly.scope_id).raw_reason, /STのみ/);
+  assert.deepEqual(JSON.parse(read('条件').find(row => row.key === 'groups').value_json), groups);
+  const archive = await JSZip.loadAsync(await csvZip(snapshot));
+  const scopes = await archive.file('02_scopes.csv').async('string');
+  assert.ok(scopes.includes(key) && scopes.includes('V1 ∪ V2'));
+});
+
+test('single layers chosen independently for each group retain a shared comparison scale in the export', t => {
+  setup(t);
+  const scope = { window: {} };
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(
+    require.resolve('../comparison/roi-charts.js'), 'utf8'), scope);
+  globalThis.RoiCharts = scope.window.RoiCharts;
+  const report = example();
+  report.relative = true;
+  report.columns[1].group = 'V2';
+  report.series = [{ label: 'HTR2A', values: [3, 6] }];
+  const settings = tables(report, when).find(sheet => sheet.name === '条件');
+  const factors = settings.data.filter(row => row[0] === 'display_scale').map(row => JSON.parse(row[4]));
+  assert.equal(factors.length, 1);
+  assert.deepEqual(factors[0].scopes, ['R001', 'R002']);
+  assert.equal(factors[0].maximum, 6);
+});
+
+test('anatomical reference and verified source metadata apply to the matching project only', t => {
+  setup(t);
+  const previous = globalThis.MsiStPairs;
+  t.after(() => { globalThis.MsiStPairs = previous; });
+  const report = { ...example(), reference: false, st: 'T451', msi: 'Cor_12_4' };
+  const pair = { section: report.msi, projectId: report.projectId, autoAreas: ['Cd', 'Pu'], adoption: 'anatomical_reference' };
+  globalThis.MsiStPairs = { getPairForSt: id => id === report.st ? pair : null };
+  report.evaluation.st_sources = { sources: [{ id: 'Thalamus', sha256: 'hash', verifiedBy: 'RDS RNA/counts' }] };
+  const book = XLSX.read(workbook(tables(report, when)), { type: 'array' });
+  const read = name => XLSX.utils.sheet_to_json(book.Sheets[name], { defval: null });
+  const settings = read('条件');
+  const get = key => JSON.parse(settings.find(row => row.key === key).value_json);
+  assert.equal(read('対応表')[0].pair_type, '解剖学的参照');
+  assert.equal(get('adoption'), pair.adoption);
+  assert.deepEqual(get('auto_areas'), pair.autoAreas);
+  assert.deepEqual(get('st_sources'), report.evaluation.st_sources);
+  assert.equal(read('品質確認')[3].status, 'partial');
+  const altered = tables({ ...report, projectId: 'another' }, when);
+  assert.ok(!altered.find(s => s.name === '条件').data.some(r => r[1] === 'auto_areas'));
+});
+
 test('settings can be reconstructed across Excel limits and ratios appear only on request', t => {
   setup(t);
   const report = example();

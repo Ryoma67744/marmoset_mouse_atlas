@@ -1,7 +1,7 @@
 /* Portable comparison settings contain geometry and identities, never intensities or cached results. */
 (function (global) {
   'use strict';
-  const format = 'atlas-msi-st-roi-v1';
+  const format = 'atlas-msi-st-roi-v2', legacy = 'atlas-msi-st-roi-v1';
   const molecules = ['5-HT', 'DA', 'NE', 'D4-5-HT'];
   const presets = {
     '5-HT受容体': 'HTR1A HTR1B HTR1D HTR1E HTR1F HTR2A HTR2B HTR2C HTR3A HTR3B HTR4 HTR5A HTR6 HTR7',
@@ -30,7 +30,7 @@
   }
   function validate(data, context) {
     const { source, section, msi, version } = context;
-    check(data?.format === format, 'ROI比較の設定ファイルではありません。');
+    check(data?.format === format || data?.format === legacy, 'ROI比較の設定ファイルではありません。');
     check(data.st === section.id && data.projectId === source.projectId && data.msi === source.section &&
       data.reference === (source.mode === 'reference'), '切片または登録ペア・近傍参照が異なります。元の組を開いてください。');
     check(data.version === version, 'STのデータ版・座標が変わりました。領域を再確認してください。');
@@ -45,19 +45,34 @@
     if (data.metric === 'ratio') check(data.molecules.includes('5-HT'), 'D4比を確認するには5-HTを選択してください。');
     check(Array.isArray(data.groups) && data.groups.length > 0 && data.groups.length <= 12, '比較する組を1〜12件指定してください。');
     const names = new Set();
+    let columns = 0;
     for (const item of data.groups) {
       check(validText(item?.name, 36) && !names.has(item.name.trim()), '比較名は重複しないように1〜36文字で入力してください。');
       names.add(item.name.trim());
       check(item.roiId === null || (msi && (item.roiId === '' || msi.rois.some(r => r.id === item.roiId))), 'MSIの保存ROIを確認してください。');
       check(item.area === '' || section.region.categories.includes(item.area), 'この切片にないST領域が含まれています。');
+      if (data.format === legacy) {
+        check(item.areas === undefined && item.layer === undefined && item.autoKey === undefined,
+          '旧形式の設定には複数領域や組ごとの層を指定できません。');
+      }
+      if (item.areas !== undefined) {
+        const labels = section.region.categories;
+        check(unique(item.areas, labels.length, a => labels.includes(a)) && item.areas.length &&
+          (!item.area || item.area === item.areas[0]), 'ST領域の組合せを確認してください。');
+      }
+      check(item.layer === undefined || (typeof item.layer === 'string' && /^(all|L[1-6])$/.test(item.layer)),
+        '組ごとの層を確認してください。');
+      check(item.autoKey === undefined || validText(item.autoKey, 160), 'ST領域の自動選択条件を確認してください。');
       check(unique(item.ids, 64, id => data.polygons.some(p => p.id === id)), '選択した自由ROIを確認してください。');
+      columns += (item.layer || data.layer) === 'layers' ? 6 : 1;
     }
-    check(Number.isInteger(data.selected) && data.selected >= 0 && data.selected < data.groups.length * (data.layer === 'layers' ? 6 : 1),
+    check(Number.isInteger(data.selected) && data.selected >= 0 && data.selected < columns,
       '選択列を確認してください。');
     return data;
   }
   function shelf(key) {
-    const prefix = 'atlas-msi-st-roi-v1/' + (global.ATLAS_OFFLINE_WORKSPACE_ID || 'online') + '/' + key;
+    // Keep v1 saves discoverable. Each entry has its own format marker.
+    const prefix = legacy + '/' + (global.ATLAS_OFFLINE_WORKSPACE_ID || 'online') + '/' + key;
     const list = () => {
       const data = JSON.parse(global.localStorage.getItem(prefix) || '[]');
       check(Array.isArray(data) && data.every(x => validText(x?.name)), '保存された一覧を読み取れません。');

@@ -40,7 +40,8 @@
       document.getElementById('comparison-stack3d').href = stack.href;
       document.getElementById('comparison-source').textContent = route.from === 'stack3d'
         ? '3Dから開いた層別データ' : route.from === 'viewer' ? '個別ページから開いた層別データ' : '層別データ';
-      document.title = st + ' 層別データ | Marmoset Atlas';
+      if (pair.autoAreas) document.getElementById('comparison-source').textContent = 'MSI・STのROI比較';
+      document.title = st + (pair.autoAreas ? ' ROI比較' : ' 層別データ') + ' | Marmoset Atlas';
     }
   });
 })();

@@ -116,6 +116,13 @@
     async function fetchSection(section) {
       const current = ++request;
       data = null;
+      if (global.MsiStPairs?.getPairForSt(section)?.autoAreas) {
+        loading = false;
+        errorMessage = '';
+        refreshLayer();
+        el('status').textContent = '全遺伝子の層別表は未収録です。ROI比較で対象の層を指定できます。';
+        return;
+      }
       loading = true;
       errorMessage = '';
       refreshLayer();

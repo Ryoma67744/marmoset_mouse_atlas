@@ -4,9 +4,28 @@ Open **層別データ** from the Atlas home page, 3D section controls, or indiv
 
 ## Registered pairs
 
-`../lib/msi-st-pairs.js` is the navigation registry: six user-adopted marmoset coronal pairs, matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
+`../lib/msi-st-pairs.js` is the navigation registry: six original and six additional anatomical marmoset coronal pairs, matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
 
 The query accepts `project`, `section`, `st`, an optional `from=stack3d|viewer`, and `view=roi` to open the ROI tab. T503 normally uses Cor_2_3. Open `comparison/index.html?st=T503&msiReference=Cor_2_2&view=roi` to select the optional nearby reference. A supplied section overrides the last-viewed section saved in this browser. Changing the section updates the URL. Gene selection, range settings, and molecule display settings remain in this browser's local storage. URLs encode the paired section, not an entire analysis session.
+
+### Additional anatomical comparisons in v2.64.0
+
+Only the six reviewed pairs below are enabled. They open in **ROI比較**. Their references were selected by anatomical appearance and section order. The specimens are different. The pairing establishes no pointwise correspondence, does not resample data and does not transfer MSI contours. No predicted expression or gene intensity threshold defines the ST masks.
+
+| MSI | ST | Approved automatic ROI and bin counts | Quantitative coverage of approved areas |
+| --- | --- | --- | --- |
+| Cor_1_9 | T511 | V1 2758, V2 3499 | V1 and V2 |
+| Cor_2_1 | T506 | V1 2535, V2 3189 | V1 and V2 |
+| Cor_7_4 | T474 | Tha 637 | None |
+| Cor_9_4 | T460 | Cd 357, Tha 1839 | None |
+| Cor_11_6 | T454 | Cd 761, Pu 1079, Tha 1121 | Tha |
+| Cor_12_4 | T451 | Cd 506, Pu 760 | None |
+
+**STのROIを自動作成** previews candidates, measured bin counts and eight-connected components. It suggests a saved MSI ROI only when the approved alias is unique and the corresponding mask is available. The exact ST bin set is the union of the selected labels intersected with any layer and optional polygon constraints. Disjoint components and holes are retained. An absent MSI layer leaves a standalone ST selection. Manual groups persist on append. Repeated additions are skipped and the latest unedited batch can be undone. Version 2 settings accept version 1 input after validating section, project and data fingerprints.
+
+The separate compressed packs in `data/layer-analysis/extra-*.json.gz` are fetched only on selection, checked against `extra-manifest.js` and addressed by section, source and bin ID. The 97-gene display panel is independent of source-specific quantitative panels. T506 and T511 have integer Viewer data checked against full H5AD per-bin totals, detected gene counts, index pointers, labels and ordering. X was compared directly for the first 46 and 10 bins respectively. T454 and T451 have thalamic counts from the published RDS. T451 thalamus is available separately, outside the approved pair areas. No striatal counts or T474/T460 thalamic counts are included. Unverified values are excluded, with NA on empty coverage. Each summary documents its denominator. There is no whole-transcriptome layer table for the six new sections.
+
+For exact commands see `scripts/pack-st-six.py`, `scripts/verify-st-cortex.py` and `scripts/extract-st-deep.py`. The latter verifies pinned ranges of the official RDS, with no claim of a whole-file hash. `scripts/extract-st-deep-full.py` supports future full-file verification. Review each new source before adding its verified digest to the packing allowlist.
 
 ## MSI access and current project state
 
@@ -19,7 +38,7 @@ The query accepts `project`, `section`, `st`, an optional `from=stack3d|viewer`,
 
 - ST: [MCCSTA](https://db.genomics.cn/stomics/mccsta/), datasets T420, T430, T462, T479, T503, T512 from [the paper](https://doi.org/10.1126/science.aea2673). The page includes spatial coordinates, annotations, all six catalogs, and the initial 20 genes.
 - **T462 / Cor_9_3** combines cortex, thalamus, and striatum into one ST map with one display range per selected gene. All 32,891 genes in the union of the three source catalogs are packaged as local compressed files and loaded on demand; T462 does not require the official expression API. The offline package includes those files.
-- The other five sections show cortical bins. T503 ships its 30,009 spatial gene vectors in 118 local raw-count shards. T420, T430, T479 and T512 have smaller verified ROI panels. The spatial map can also request additional vectors from the official public schema/data API. Returned coordinates must exactly match the bundled section before accepting expression data for display. Those requests require internet access and upstream CORS availability.
+- The other five original sections show cortical bins. T503 ships its 30,009 spatial gene vectors in 118 local raw-count shards. T420, T430, T479 and T512 have smaller verified ROI panels. The spatial map can also request additional vectors from the official public schema/data API. Returned coordinates must exactly match the bundled section before accepting expression data for display. Those requests require internet access and upstream CORS availability.
 - T462 displays the audited raw RNA counts from H5AD `X` and each RDS object's `RNA/counts`. Integrated, imputed, and normalized `RNA/data` matrices are not mixed into this display. The display's `log1p` option changes color scaling only. T503 also displays raw H5AD counts. Additional spatial vectors fetched on demand for the four API-backed sections retain the original viewer units. A zero is not proof of biological absence.
 - Source catalogs differ. A gene absent from one source is unavailable in those bins, not a measured zero; unavailable bins are excluded from detection-rate denominators. Loading errors are shown separately and can be retried. MSI and ST are different specimens, are independently fitted, and are **not spatially registered**.
 - Gene descriptions include NCBI marmoset annotations and explicitly labeled general functions with human references; they do not establish cell identity or experimental function in marmoset.
@@ -39,7 +58,7 @@ Counts are finite nonnegative integers. Per-bin total counts and detected-featur
 
 The complete cortex coordinates and the 20 previously bundled gene vectors match the official viewer exactly, including row order. Existing viewer cortical annotations are preserved: 358 bins are labeled `L2-Allo` in the viewer but `L2/3/4` in the H5AD. This source-label difference is retained in provenance rather than silently relabeling the existing view. Subcortical bins use the original `Tha`, `Lgn`, or `Cd` region labels and the layer category `対象外（皮質下）`; numeric clusters are not presented as named nuclei.
 
-Among the six adopted pairs, only T462 is present in these two subcortical RDS objects. This does not establish biological absence or the absence of other public sources for the remaining sections. The application shows the **available cortex + thalamus + striatum subsets**, not a reconstructed whole section. Missing tissue is left blank.
+Among the six original pairs, only T462 is present in these two subcortical RDS objects. This does not establish biological absence or the absence of other public sources for the remaining sections. The application shows the **available cortex + thalamus + striatum subsets**, not a reconstructed whole section. Missing tissue is left blank.
 
 ### Earlier cortical coverage audit (2026-11-16)
 
@@ -95,7 +114,7 @@ Select **ROI比較** beside **層別データ**. The two samples have independen
 | Mean CP10k | For each eligible ST bin, divide the measured gene count by the bin's **full** RNA library size and multiply by 10,000. Average over eligible bins including measured zeros. |
 | Detection rate | Percentage of eligible bins with a positive count. Unavailable genes and invalid library sizes are excluded. |
 
-All six sections retain full cortical gene summaries for L1–L6. Whole V1 or V2 summaries are also used when available and the selected bins match the precomputed group exactly. For custom ROI or area-by-layer scopes, `roi-st.js` uses local, verified raw vectors and bin totals. Unverified display API values never enter this calculation.
+The six original sections retain full cortical gene summaries for L1–L6. Whole V1 or V2 summaries are also used when available and the selected bins match the precomputed group exactly. For custom ROI or area-by-layer scopes, `roi-st.js` uses local, verified raw vectors and bin totals. Unverified display API values never enter this calculation.
 
 | Section | Spatial counts available for custom selections |
 | --- | --- |

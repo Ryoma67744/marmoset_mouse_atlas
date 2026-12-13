@@ -20,6 +20,9 @@
       if (line[position] != null) layerwise = false;
       line[position] = index;
     });
+    // An individual layer selected per ROI is a category, not a curve.
+    // Scaling a one-point profile independently would always yield 100%.
+    if ([...groups.values()].some(line => line.filter(i => i !== null).length === 1)) layerwise = false;
     if (layerwise) {
       return {layerwise, labels: ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'],
         groups: Array.from(groups, ([name, indices]) => ({name, indices}))};
