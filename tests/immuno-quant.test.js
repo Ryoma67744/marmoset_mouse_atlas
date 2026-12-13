@@ -38,6 +38,11 @@ test('returns exact native bytes for each channel from RGB strips and RGBA', () 
   }
   const rgba = UTIF.encodeImage(new Uint8Array([9, 20, 11, 30, 3, 77, 255, 255]), 2, 1);
   assert.deepEqual([...decode(rgba, 'G').values], [20, 77]);
+  assert.equal(decode(src, 'G').rgb, undefined);
+  const native = decode(src, 'G', {rgb:true});
+  assert.deepEqual([...native.rgb], [...src.slice(512)]);
+  assert.deepEqual([...native.values], [10,11,12,13]);
+  assert.deepEqual([...decode(rgba, 'G', {rgb:true}).rgb], [9,20,11,3,77,255]);
   const padded = Buffer.concat([Buffer.alloc(7), Buffer.from(src), Buffer.alloc(8)]);
   assert.deepEqual([...decode(padded.subarray(7, -8), 'B').values], [20, 21, 22, 23]);
 });

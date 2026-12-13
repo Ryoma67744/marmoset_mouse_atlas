@@ -7,24 +7,32 @@
   const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 
   // Native pixel edges -> CSS pixels. Keep the DPR out of pointer coordinates.
-  function view(frame, width, height, turn, zoom, dx, dy) {
+  function view(frame, width, height, turn, zoom, dx, dy, actual = false) {
     const [c, s] = turns[turn], w = frame.width, h = frame.height;
-    const scale = zoom * Math.min(width / (s ? h : w), height / (s ? w : h));
+    // At 1:1 the canvas backing dimensions are integral even when the CSS
+    // rectangle or DPR is fractional. Snap the origin to a physical pixel
+    // edge, and use the very same transform for drawing and cursor readout.
+    const dpr = global.devicePixelRatio || 1;
+    const sx = actual ? Math.round(width * dpr) / width : 1;
+    const sy = actual ? Math.round(height * dpr) / height : 1;
+    const scale = actual ? 1 : zoom * Math.min(width / (s ? h : w), height / (s ? w : h));
     const a = scale * c, b = scale * s;
-    const tx = (width - a * w + b * h) / 2 + dx;
-    const ty = (height - b * w - a * h) / 2 + dy;
+    let tx = (width * sx - a * w + b * h) / 2 + dx * sx;
+    let ty = (height * sy - b * w - a * h) / 2 + dy * sy;
+    if (actual) { tx = Math.round(tx); ty = Math.round(ty); }
     return {
-      scale, matrix: [a, b, -b, a, tx, ty],
+      scale, matrix: [a / sx, b / sy, -b / sx, a / sy, tx / sx, ty / sy],
       native(x, y) {
-        const u = (x - tx) / scale, v = (y - ty) / scale;
+        const u = (x * sx - tx) / scale, v = (y * sy - ty) / scale;
         return [c * u + s * v, c * v - s * u];
       },
-      screen(x, y) { return [a * x - b * y + tx, b * x + a * y + ty]; }
+      screen(x, y) { return [(a * x - b * y + tx) / sx, (b * x + a * y + ty) / sy]; }
     };
   }
 
   function paintSource(source, frame, channel, low, high) {
     const { width, height, values } = frame;
+    const rgb = channel !== 'gray' && low === 0 && high === 255 ? frame.rgb : null;
     if (source.width !== width) source.width = width;
     if (source.height !== height) source.height = height;
     const ctx = source.getContext('2d', { alpha: false });
@@ -42,7 +50,18 @@
     const pixels = new Uint32Array(strip.data.buffer);
     for (let y = 0; y < height; y += rows) {
       const offset = y * width, count = width * Math.min(rows, height - y);
-      for (let j = 0; j < count; j++) pixels[j] = colors[values[offset + j]];
+      if (rgb) {
+        // Keep all three recorded components when showing the unmodified TIFF.
+        const out = strip.data;
+        for (let i = offset * 3, j = 0; j < count * 4; i += 3, j += 4) {
+          out[j] = rgb[i];
+          out[j + 1] = rgb[i + 1];
+          out[j + 2] = rgb[i + 2];
+          out[j + 3] = 255;
+        }
+      } else {
+        for (let j = 0; j < count; j++) pixels[j] = colors[values[offset + j]];
+      }
       ctx.putImageData(strip, 0, y);
     }
   }
@@ -53,11 +72,11 @@
     const original = { cursor: canvas.style.cursor, touchAction: canvas.style.touchAction };
     canvas.style.touchAction = 'none';
     let frame = null, channel, low, high, dirty = false;
-    let turn = 0, zoom = 1, dx = 0, dy = 0;
+    let turn = 0, zoom = 1, dx = 0, dy = 0, actual = false;
     let rois = [], activeId, drawing = false, draft = [], hover = null;
     let drag = null, dragged = false, pending = null, destroyed = false;
     const snapshot = () => draft.map(p => p.slice());
-    const geometry = rect => view(frame, rect.width, rect.height, turn, zoom, dx, dy);
+    const geometry = rect => view(frame, rect.width, rect.height, turn, zoom, dx, dy, actual);
     function invalidate() {
       if (!destroyed && pending === null) pending = global.requestAnimationFrame(render);
     }
@@ -80,7 +99,8 @@
       const transform = geometry(rect);
       ctx.save();
       ctx.transform(...transform.matrix);
-      ctx.imageSmoothingEnabled = transform.scale * ratio < 1;
+      ctx.imageSmoothingEnabled = !actual && transform.scale * ratio < 1;
+      if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(source, 0, 0);
       ctx.restore();
 
@@ -187,9 +207,19 @@
       event.preventDefault();
       const r = canvas.getBoundingClientRect();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? r.height : 1;
-      const next = clamp(zoom * Math.exp(-event.deltaY * unit * 0.0015), 1, 256);
       // Scale the translation about the pointer, keeping its native point fixed.
       const x = event.clientX - r.left - r.width / 2, y = event.clientY - r.top - r.height / 2;
+      scaleBy(Math.exp(-event.deltaY * unit * 0.0015), x, y, event);
+    }
+    function scaleBy(factor, x = 0, y = 0, event = null) {
+      if (actual) {
+        actual = false;
+        const scale = geometry(canvas.getBoundingClientRect()).scale * (global.devicePixelRatio || 1);
+        if (scale) zoom /= scale;
+      }
+      setZoom(clamp(zoom * factor, Math.min(1, zoom), Math.max(256, zoom)), x, y, event);
+    }
+    function setZoom(next, x = 0, y = 0, event = null) {
       dx = x + (dx - x) * next / zoom;
       dy = y + (dy - y) * next / zoom;
       zoom = next;
@@ -201,6 +231,7 @@
       onDraft?.(snapshot());
     }
     function fit() {
+      actual = false;
       zoom = 1;
       dx = dy = 0;
       updateHover(null);
@@ -220,7 +251,8 @@
     return {
       setFrame(next, color = 'gray', min = 0, max = 255) {
         const reset = !next || !frame || frame.width !== next.width || frame.height !== next.height;
-        dirty = dirty || reset || frame.values !== next.values || color !== channel || low !== min || high !== max;
+        dirty = dirty || reset || frame.values !== next.values || frame.rgb !== next.rgb ||
+          color !== channel || low !== min || high !== max;
         frame = next;
         channel = color;
         low = min;
@@ -234,6 +266,15 @@
       clearDraft() { draft = []; changed(); },
       undo() { if (draft.length) { draft.pop(); changed(); } },
       fit,
+      scaleBy,
+      actual() {
+        if (!frame || actual) return;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const scale = geometry(rect).scale * (global.devicePixelRatio || 1);
+        actual = true;
+        setZoom(zoom / scale);
+      },
       rotate(deg) { turn = ((turn + Math.round(deg / 90)) % 4 + 4) % 4; fit(); },
       destroy() {
         destroyed = true;

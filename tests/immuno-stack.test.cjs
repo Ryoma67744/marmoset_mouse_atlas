@@ -162,6 +162,9 @@ test('IF preview preserves weak TPH2 signal even after importing legacy display 
       c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[0]);
     const waitForRed = high => page.waitForFunction(h =>
       document.querySelector('#if3d-legend').textContent === 'TPH2 0–' + h, high);
+    await waitForRed(255);
+    assert.equal(await redAtCenter(), 7);
+    await page.locator('#if3d-reset').click();
     await waitForRed(40);
     const faint = await redAtCenter();
     assert.ok(faint > 30 && faint < 80);
@@ -169,9 +172,9 @@ test('IF preview preserves weak TPH2 signal even after importing legacy display 
       page.waitForEvent('download'), page.locator('#if3d-export').click()
     ]);
     const saved = JSON.parse(await fs.readFile(await download.path(), 'utf8'));
-    assert.equal(saved.version, 2);
+    assert.equal(saved.version, 3);
     assert.deepEqual(saved.channels, {
-      G: { enabled: false, high: 36 }, R: { enabled: true, high: 40 }, B: { enabled: false, high: 72 }
+      G: { enabled: false, high: 36, opacity: 1 }, R: { enabled: true, high: 40, opacity: 1 }, B: { enabled: false, high: 72, opacity: 1 }
     });
     await setNumber(page, 'R-high', 20);
     await waitForRed(20);
@@ -223,6 +226,73 @@ test('Master requests only the two eligible remote IF projects as temporary, rev
     })));
     await page.locator('#if3d-close').click();
     await page.locator('#if3d').waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('3D measures native TIFF pixels, compares independent ROIs, and reopens drawings only on the same slice',
+  { timeout: 90000 }, async t => {
+    const { page, original, errors } = await setup(t, [25,26,27,28]);
+    const el = id => page.locator('#if3d-' + id);
+    const click = id => el(id).click();
+    const select = async n => {
+      await el('slice').selectOption(String(n));
+      await page.waitForFunction(() => !document.querySelector('#if3d-inspect').disabled);
+    };
+    await openIF(page);
+    await select(25);
+    await click('single');
+    await select(28);
+    assert.match(await el('status').textContent(), /表示 1枚/);
+    assert.equal(await el('visible').isChecked(), true);
+    await el('from').selectOption('25');
+    await click('range');
+    assert.match(await el('status').textContent(), /表示 2枚/);
+    await select(25);
+    await setNumber(page, 'G-opacity', 0);
+    await setNumber(page, 'G-high', 12);
+    await el('preview').hover();
+    assert.match(await el('values').textContent(), /TH 31.*TPH2 7.*Hoechst 65/);
+    await click('inspect');
+    await click('detail-new');
+    await el('detail-name').fill('test polygon');
+    const canvas = el('detail-canvas'), {width,height} = await canvas.boundingBox();
+    for (const [x,y] of [[-20,-20],[20,-20],[20,20],[-20,20]])
+      await canvas.click({position:{ x:width/2+x,y:height/2+y }});
+    await click('detail-done');
+    assert.match(await el('detail-stats').innerText(), /平均\s+31\s+7\s+65/);
+    await click('detail-close');
+    assert.match(await el('roi-info').textContent(), /未保存/);
+    await click('msi');
+    assert.match(await page.locator('#ifcompare-if-summary').textContent(), /TPH2 7/);
+    await page.locator('#ifcompare-msi-roi').selectOption('0');
+    await page.locator('#ifcompare-molecule').selectOption('0');
+    await page.waitForFunction(() => document.querySelector('#ifcompare-msi-summary').textContent.includes('平均 33.625'));
+    await page.locator('#ifcompare-close').click();
+    const [roi] = await Promise.all([page.waitForEvent('download'), click('roi-save')]);
+    const roiFile = {name:roi.suggestedFilename(),mimeType:'application/json',buffer:await fs.readFile(await roi.path())};
+    assert.equal(JSON.parse(roiFile.buffer).rois[0].name, 'test polygon');
+    const [pixels] = await Promise.all([page.waitForEvent('download'),click('pixels')]);
+    const csv = require('node:zlib').gunzipSync(await fs.readFile(await pixels.path())).toString().trim().split('\r\n');
+    assert.equal(csv.length, 512*384+1);
+    assert.equal(csv[1], '25,0,0,0,0,0');
+    assert.equal(csv[192*512+256+1], '25,256,192,31,7,65');
+    await click('close');
+    await openIF(page);
+    await select(28);
+    await el('roi-file').setInputFiles(roiFile);
+    await el('alert').waitFor({ state:'visible' });
+    assert.match(await el('alert').textContent(), /切片番号/);
+    assert.match(await el('roi-info').textContent(), /追加 0件/);
+    await select(25);
+    await el('roi-file').setInputFiles(roiFile);
+    await page.waitForFunction(() => document.querySelector('#if3d-roi-info').textContent.includes('追加 1件'));
+    await click('stats');
+    await page.locator('#ifstats-region').selectOption('0');
+    assert.equal(await page.locator('#ifstats tbody tr').count(),3);
+    assert.match(await page.locator('#ifstats tbody tr[data-color=R]').innerText(), /TPH2\s+\d+\s+7\s+7\s+0/);
+    await page.locator('#ifstats-close').click();
+    await click('close');
     assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
     assert.deepEqual(errors, []);
   });

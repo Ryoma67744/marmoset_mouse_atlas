@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const scope = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../stack3d/immuno-renderer.js'), 'utf8'), scope);
-const { create, paintPreview } = scope.ImmunoRenderer;
+const { create, paintPreview, releasePreview } = scope.ImmunoRenderer;
 
 function harness(w = 630, h = 410, devicePixelRatio = 1) {
   const pending = new Map(), tiles = [], listeners = new Map(), refs = new Set();
@@ -56,6 +56,13 @@ function sample(n, overrides) {
 function options() {
   const channel = { enabled: true, high: 255 };
   return { channels: { G: { ...channel }, R: { ...channel }, B: { ...channel } }, spacing: 4, opacity: 0.6 };
+}
+function raster(width, height, red) {
+  const frames = {};
+  for (const k of ['R', 'G', 'B']) frames[k] = {
+    width, height, values: new Uint8Array(width * height).fill(k === 'R' ? red : 0)
+  };
+  return { width, height, frames };
 }
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, [a, b].join(' != '));
 
@@ -161,6 +168,132 @@ test('preview returns original indices after rotation on HiDPI and ignores unava
   assert.equal(lookup.pixel(1,1), null);
   assert.equal(paintPreview(h.main, sample(26), options()).pixel(52,452), null);
   assert.equal(h.ctx.calls.length, 0);
+});
+
+test('planes use smooth overviews until native detail arrives, reuse it on zoom and keep point means independent', () => {
+  const h = harness(96, 80), app = create(h.main), settings = options();
+  const s = sample(25, { width: 256, height: 128, w: 8, h: 4, step: 32 });
+  s.overview = raster(128, 64, 1);
+  settings.selectedN = 25;
+  app.render([s], settings); app.front(); h.flush();
+  const tile = () => h.ctx.calls[0].source;
+  const overview = tile();
+  assert.deepEqual(h.ctx.calls[0].size, [0,0,256,128]);
+  assert.equal(overview.width, 128);
+  assert.deepEqual([...overview.ctx.output.data.slice(0,4)], [255,0,0,1]);
+  assert.equal(h.ctx.imageSmoothingEnabled, true);
+  s.native = { source: { width: 256, height: 128 }, frames: raster(256, 128, 7).frames };
+  app.render([s], settings); h.flush();
+  const native = tile();
+  assert.equal(native.width, 256);
+  assert.deepEqual([...native.ctx.output.data.slice(0,4)], [255,0,0,7]);
+  h.event('wheel', { deltaY:-900, clientX:48, clientY:40 }); h.flush();
+  assert.equal(tile(), native);
+  h.event('pointerdown',{pointerId:1,button:0,clientX:10,clientY:20});
+  h.event('pointermove',{pointerId:1,clientX:18,clientY:22}); h.flush();
+  assert.equal(tile(), overview);
+  h.event('pointerup',{pointerId:1}); h.flush();
+  assert.equal(tile(), native);
+  assert.equal(h.tiles.length, 2);
+  delete s.native;
+  app.render([s], settings); h.flush();
+  assert.equal(native.width, 0);
+  assert.equal(tile(), overview);
+  settings.mode = 'points';
+  app.render([s], settings); app.front(); h.flush();
+  assert.equal(overview.width, 0);
+  assert.ok(h.ctx.output.data.some((v,i) => i % 4 === 1 && v > 50));
+  assert.equal(h.tiles.length, 2);
+  app.destroy();
+});
+
+test('a single full-range stain uses its own RGB in both native and overview planes with translucent black', () => {
+  const h = harness(96,80), app = create(h.main), s = sample(25), other = sample(28);
+  const settings = { ...options(), selectedN:25, channels:{ B:{enabled:true, high:255, opacity:0.5} } };
+  s.native = raster(5,3,200);
+  s.native.frames.B.values[0] = 9;
+  const rgb = s.native.frames.B.rgb = new Uint8Array(5 * 3 * 3);
+  rgb.set([3,6,9,0,0,0,1,0,0]);
+  s.overview = other.overview = raster(3,2,200);
+  s.overview.frames.B.values[0] = 2;
+  s.overview.frames.B.other = { R:new Uint8Array([6,0,1,0,0,0]) };
+  const render = () => { app.render([s,other],settings); app.front(); h.flush(); };
+  render();
+  h.event('wheel',{deltaY:900, clientX:48, clientY:40}); h.flush();
+  const [overview,native] = h.ctx.calls;
+  const rgba = call => [...call.source.ctx.output.data.slice(0,12)];
+  assert.deepEqual(rgba(native), [85,170,255,9, 0,0,0,0, 255,0,0,1]);
+  assert.deepEqual(rgba(overview), [255,0,85,6, 0,0,0,0, 255,0,0,1]);
+  close(overview.alpha, 0.3); close(native.alpha, 0.3);
+  h.event('pointerdown',{pointerId:1,button:0,clientX:10,clientY:20});
+  h.event('pointermove',{pointerId:1,clientX:18,clientY:22}); h.flush();
+  assert.deepEqual(rgba(h.ctx.calls[1]), rgba(overview));
+  h.event('pointerup',{pointerId:1}); h.flush();
+  assert.equal(h.ctx.calls[1].source, native.source);
+  settings.channels.B.opacity = 0.25; render();
+  assert.equal(h.ctx.calls[1].source, native.source);
+  close(h.ctx.calls[1].alpha, 0.15);
+  settings.channels.B.high = 85; render();
+  assert.deepEqual(rgba(h.ctx.calls[1]).slice(0,4), [0,0,255,27]);
+  assert.deepEqual(rgba(h.ctx.calls[0]).slice(0,4), [0,0,255,6]);
+  settings.channels.B.high = 255;
+  settings.channels.G = {enabled:true, high:255};
+  render();
+  assert.deepEqual(rgba(h.ctx.calls[1]).slice(0,4), [0,0,255,2]);
+  app.destroy();
+});
+
+test('per-stain opacity applies after saturation to 3D only and combines with global opacity once', () => {
+  const h = harness(), app = create(h.main), settings = options(), s = sample(25);
+  s.overview = raster(4, 2, 100);
+  s.overview.frames.G.values.fill(50);
+  settings.channels.R = { enabled:true, high:40, opacity:0.25 };
+  settings.channels.G = { enabled:true, high:100, opacity:1 };
+  app.render([s], settings); h.flush();
+  assert.equal(h.ctx.calls[0].alpha, 0.6);
+  assert.deepEqual([...h.ctx.calls[0].source.ctx.output.data.slice(0,4)], [128,255,0,128]);
+  settings.channels.R.opacity = 0;
+  app.render([s], settings); h.flush();
+  assert.deepEqual([...h.ctx.calls[0].source.ctx.output.data.slice(0,4)], [0,255,0,128]);
+  paintPreview(h.main, s, settings);
+  assert.equal(h.ctx.fillStyle, '#000');
+  assert.equal(h.ctx.calls[0].alpha, 1);
+  assert.deepEqual([...h.ctx.calls[0].source.ctx.output.data.slice(0,4)], [255,128,0,255]);
+  releasePreview(h.main); app.destroy();
+});
+
+test('the preview fits the native image, maps zoomed positions and shows original RGB only at single-channel full range', () => {
+  const h = harness(504,304), s = sample(25);
+  const settings = { channels:{ R:{enabled:true, high:255, opacity:0} } };
+  s.overview = raster(3,2,1);
+  paintPreview(h.main, s, settings);
+  const oldTile = h.ctx.calls[0].source;
+  assert.equal(oldTile.width,3);
+  s.native = raster(5,3,7);
+  const rgb = s.native.frames.R.rgb = new Uint8Array(5 * 3 * 3);
+  rgb.set([7,4,3,1,2,3]);
+  paintPreview(h.main, s, settings);
+  const original = h.ctx.calls[0].source;
+  assert.equal(oldTile.width,0);
+  assert.equal(original.width,5);
+  assert.equal(h.ctx.imageSmoothingEnabled, false);
+  assert.deepEqual([...original.ctx.output.data.slice(0,8)], [7,4,3,255,1,2,3,255]);
+  paintPreview(h.main, s, settings, {zoom:0.005});
+  assert.equal(h.ctx.imageSmoothingEnabled, true);
+  const hit = paintPreview(h.main, s, settings, {zoom:2, panX:-150, panY:20});
+  assert.equal(h.ctx.calls[0].source,original);
+  assert.deepEqual({...hit.pixel(302,172)}, {x:3,y:1,index:1});
+  settings.channels.R.high = 40;
+  paintPreview(h.main, s, settings);
+  assert.equal(original.width,0);
+  assert.deepEqual([...h.ctx.calls[0].source.ctx.output.data.slice(0,4)], [255,0,0,45]);
+  settings.channels.R.high = 255;
+  settings.channels.B = {enabled:true, high:255};
+  paintPreview(h.main, s, settings);
+  const mix = h.ctx.calls[0].source;
+  assert.deepEqual([...mix.ctx.output.data.slice(0,4)], [255,0,0,7]);
+  releasePreview(h.main); releasePreview(h.main);
+  assert.equal(mix.width, 0);
 });
 
 test('zoom and pan reuse caches, export uses the current frame, teardown releases canvases and handlers', () => {
