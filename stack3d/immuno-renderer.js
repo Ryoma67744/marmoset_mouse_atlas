@@ -22,14 +22,11 @@
   function transfer(channels) {
     return ['R', 'G', 'B'].map(key => {
       const ch = channels?.[key];
-      if (!ch?.enabled) return null;
-      const low = clamp(number(ch.low, 0), 0, 254), high = clamp(number(ch.high, 255), low + 1, 255);
-      return { low, scale: 255 / (high - low), threshold: clamp(number(ch.threshold, 0), 0, 255) };
+      return ch?.enabled ? 255 / clamp(number(ch.high, 255), 1, 255) : 0;
     });
   }
-  function level(v, ch) {
-    if (!ch || !Number.isFinite(v) || v < ch.threshold || v <= ch.low) return 0;
-    return Math.min(255, (v - ch.low) * ch.scale);
+  function level(v, scale) {
+    return Number.isFinite(v) && v > 0 ? Math.min(255, v * scale) : 0;
   }
   function texture(doc, s, ramp) {
     const surface = doc.createElement('canvas');
@@ -39,9 +36,11 @@
     for (let i = 0; i < s.w * s.h; i++) {
       const r = level(R[i], ramp[0]), green = level(G[i], ramp[1]), b = level(B[i], ramp[2]);
       const a = Math.max(r, green, b);
-      if (a < 0.5) continue;
+      if (!a) continue;
       const k = i * 4;
-      pixels[k] = r * 255 / a; pixels[k+1] = green * 255 / a; pixels[k+2] = b * 255 / a; pixels[k+3] = a;
+      pixels[k] = r * 255 / a; pixels[k+1] = green * 255 / a; pixels[k+2] = b * 255 / a;
+      // A positive fractional mean must survive conversion to the 8-bit alpha channel.
+      pixels[k+3] = Math.max(1, a);
     }
     context.putImageData(image, 0, 0);
     return { surface, pixels };

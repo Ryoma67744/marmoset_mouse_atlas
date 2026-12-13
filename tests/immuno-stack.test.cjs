@@ -50,7 +50,8 @@ async function setup(t, numbers, master = false) {
       delete p.normalization;
       // Intentionally keep complete, decodable data on the two held sections.
       // Section 29 has three channels but the blue one belongs to another set.
-      const channels = [['TH', 1, 31], ['TPH2', 0, 38], ['Hoechst', 2, 65]];
+      // Slice 25 has a weak red signal below the old TPH2 threshold of 8.
+      const channels = [['TH', 1, 31], ['TPH2', 0, n === 25 ? 7 : 38], ['Hoechst', 2, 65]];
       for (const [i, [label, component, level]] of channels.entries()) {
         const bytes = new Uint8Array(512 + size);
         bytes.set(new Uint8Array(ifd));
@@ -122,17 +123,10 @@ test('IF 3D loads valid native channels only, renders both modes and preserves e
     await page.locator('#if3d-slice').selectOption('28');
     await page.locator('#if3d-R').uncheck();
     await page.locator('#if3d-B').uncheck();
-    await setNumber(page, 'G-threshold', 0);
     await page.waitForFunction(() => {
       const c = document.querySelector('#if3d-preview'), ctx = c.getContext('2d');
       const [r, g, b] = ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
       return g > r + 20 && g > b + 20;
-    });
-    await setNumber(page, 'G-threshold', 255);
-    await page.waitForFunction(() => {
-      const c = document.querySelector('#if3d-preview'), ctx = c.getContext('2d');
-      const [r, g, b] = ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
-      return g <= Math.max(r, b) + 20;
     });
     await page.locator('#if3d-R').check();
     await page.locator('#if3d-B').check();
@@ -152,6 +146,44 @@ test('IF 3D loads valid native channels only, renders both modes and preserves e
     await openIF(page);
     await page.locator('#if3d-close').click();
     await page.locator('#if3d').waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('IF preview preserves weak TPH2 signal even after importing legacy display cutoffs',
+  { timeout: 60000 }, async t => {
+    const { page, original, errors } = await setup(t, [25, 28]);
+    await openIF(page);
+    assert.equal(await page.locator('#if3d [id$="-low"], #if3d [id$="-threshold"]').count(), 0);
+    await page.locator('#if3d-slice').selectOption('25');
+    await page.locator('#if3d-R').check();
+    await page.locator('#if3d-G').uncheck();
+    const redAtCenter = () => page.locator('#if3d-preview').evaluate(c =>
+      c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[0]);
+    const waitForRed = high => page.waitForFunction(h =>
+      document.querySelector('#if3d-legend').textContent === 'TPH2 0–' + h, high);
+    await waitForRed(40);
+    const faint = await redAtCenter();
+    assert.ok(faint > 30 && faint < 80);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), page.locator('#if3d-export').click()
+    ]);
+    const saved = JSON.parse(await fs.readFile(await download.path(), 'utf8'));
+    assert.equal(saved.version, 2);
+    assert.deepEqual(saved.channels, {
+      G: { enabled: false, high: 36 }, R: { enabled: true, high: 40 }, B: { enabled: false, high: 72 }
+    });
+    await setNumber(page, 'R-high', 20);
+    await waitForRed(20);
+    assert.ok(await redAtCenter() > faint + 20);
+
+    saved.version = 1;
+    for (const c of Object.values(saved.channels)) Object.assign(c, { low: 10, threshold: 15 });
+    await page.locator('#if3d-file').setInputFiles({
+      name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved))
+    });
+    await waitForRed(40);
+    assert.equal(await redAtCenter(), faint);
     assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
     assert.deepEqual(errors, []);
   });
