@@ -38,6 +38,111 @@ test('intersection uses native indexes once, excludes mixed layers, and keeps un
   assert.equal(roi.indices(byId.T512, 'None', '').length, 328);
 });
 
+test('native label unions count each bin once and intersect layers and freehand selections', async () => {
+  const s = byId.T503, st = await reader.createCortical(s, bootstrap.catalogs.T503,
+    unpack('data/t503/manifest.js'));
+  const v1 = roi.indices(s, 'V1', 'L4'), v2 = roi.indices(s, 'V2', 'L4');
+  const areas = ['V2', 'V1', 'V2'];
+  const union = [...v1, ...v2].sort((a, b) => a - b);
+  assert.deepEqual(roi.indices(s, areas, 'L4'), union);
+  assert.deepEqual(roi.indices(s, [], 'L4'), []);
+  assert.deepEqual(roi.indices(s, 'invalid', 'all'), []);
+  const subset = [v2[0], v1[1], v1[1], roi.indices(s, 'V1', 'L5')[0]];
+  assert.deepEqual(roi.indices(s, areas, 'L4', subset), [v2[0], v1[1]].sort((a, b) => a - b));
+  const [a, b, merged, clipped] = await roi.compute({
+    section: s, genes: ['HTR2A'], fetchGenes: (_, genes) => st.fetchGenes(genes),
+    scopes: [scope(s, 'V1', 'L4'), scope(s, 'V2', 'L4'),
+      { area: 'V2', areas, layer: 'L4' }, { area: '', areas, layer: 'L4', indices: subset }]
+  });
+  assert.equal(merged.HTR2A.n, union.length);
+  assert.equal(merged.HTR2A.detected, a.HTR2A.detected + b.HTR2A.detected);
+  closeTo(merged.HTR2A.mean, (a.HTR2A.mean * v1.length + b.HTR2A.mean * v2.length) / union.length);
+  assert.equal(clipped.HTR2A.n, 2);
+});
+
+test('six additions retain exact native region sizes but display data alone never yield counts', async () => {
+  const descriptors = unpack('extra-manifest.js');
+  for (const [id, area, expected] of [
+    ['T451', 'Cd', 506], ['T454', 'Cd', 761], ['T460', 'Tha', 1839],
+    ['T474', 'Tha', 637], ['T506', 'V1', 2535], ['T511', 'V2', 3499]
+  ]) {
+    const { file, sha256 } = descriptors[id];
+    const bytes = fs.readFileSync(path.join(root, 'data/layer-analysis', file));
+    const data = JSON.parse(zlib.gunzipSync(bytes));
+    const s = { ...data, atlasExtra: true, dataSha256: sha256, verifiedCounts: undefined };
+    assert.equal(roi.indices(s, area, 'all').length, expected);
+    assert.ok(s.genes.HTR2A);
+    assert.equal(roi.canQuantify(s, 'HTR2A'), false);
+    assert.deepEqual(await roi.panel(s), {});
+    assert.match(await roi.version(s), /^[a-f0-9]{64}$/);
+    assert.match(roi.support(s), /未検証/);
+    const [row, empty] = await roi.compute({ section: s, genes: ['HTR2A'],
+      scopes: [scope(s, area), { area, indices: [] }], fetchGenes: noAPI });
+    assert.deepEqual(row.HTR2A, { mean: null, detected: null, n: null, pct: null, reason: 'ST原カウント未検証' });
+    assert.equal(empty.HTR2A.reason, '対象binなし');
+  }
+});
+
+test('only verified additional counts use the matching source totals, keeping measured zeros distinct from missing', async () => {
+  const s = {
+    id: 'T451', atlasExtra: true, x: [0, 1, 2, 3], y: [1, 1, 1, 1], dataSha256: 'sample',
+    region: { categories: ['Cd', 'Pu'], values: [0, 0, 1, 1] },
+    layer: { categories: ['None'], values: [0, 0, 0, 0] },
+    sources: [{ id: 'A', offset: 0, n: 2, nCounts: [100, 200] }, { id: 'B', offset: 2, n: 2, nCounts: [300, 400] }],
+    genes: { TH: [98, 98, 98, 98], DDC: [99, 99, 99, 99] },
+    verifiedCounts: { TH: [1, 0, null, 2] }
+  };
+  assert.equal(roi.canQuantify(s, 'TH'), true);
+  assert.equal(roi.canQuantify(s, 'DDC'), false);
+  assert.deepEqual(await roi.panel(s), s.verifiedCounts);
+  const [all, alone, missing] = await roi.compute({ section: s, genes: ['TH', 'DDC'], fetchGenes: noAPI,
+    scopes: [{ areas: ['Cd', 'Pu'], layer: 'all' }, scope(s, 'Cd'), { area: 'Pu', indices: [2] }] });
+  closeTo(all.TH.mean, (100 + 0 + 50) / 3);
+  assert.equal(all.TH.detected, 2);
+  assert.equal(all.TH.n, 3);
+  assert.match(all.TH.reason, /1 binを除外/);
+  assert.equal(all.DDC.mean, null);
+  assert.equal(alone.TH.pct, 50);
+  assert.equal(missing.TH.n, null);
+  assert.match(missing.TH.reason, /未検証/);
+  const version = await roi.version(s);
+  for (const change of [{ verifiedCounts: {} }, { genes: {} }, { dataSha256: 'other' }]) {
+    assert.notEqual(version, await roi.version({ ...s, ...change }));
+  }
+});
+
+test('verification metadata identifies the measured block and omits expression arrays', async () => {
+  const s = {
+    id: 'T451', atlasExtra: true, dataSha256: 'pack', x: [1, 2, 3], y: [4, 5, 6],
+    layer: { categories: ['None'], values: [0, 0, 0] }, region: { categories: ['Other', 'Tha'], values: [0, 1, 1] },
+    genes: { TH: [19, null, null] }, verifiedCounts: { TH: [null, 0, 0], DRD1: [null, 3, 4] },
+    sources: [
+      { id: 'Cortex', offset: 0, n: 1, nCounts: [100] },
+      { id: 'Thalamus', offset: 1, n: 2, nCounts: [210, 300], rawCounts: { TH: [0, 0], DRD1: [3, 4] },
+        rawGenes: ['TH', 'DRD1'], sha256: 'rds', sha256Scope: 'whole file', verifiedBy: 'RDS RNA/counts' }
+    ]
+  };
+  const data = roi.provenance(s, ['TH', 'DDC']);
+  assert.equal(data.section_sha256, 'pack');
+  assert.match(data.sources[0].verifiedBy, /未検証/);
+  const verified = data.sources[1];
+  assert.equal(verified.raw_gene_count, 2);
+  assert.equal(verified.id, 'Thalamus');
+  assert.equal(verified.sha256, 'rds');
+  assert.equal(verified.sha256Scope, 'whole file');
+  assert.equal(verified.verifiedBy, 'RDS RNA/counts');
+  assert.deepEqual(verified.verified_genes, ['TH']);
+  assert.ok(!/rawCounts|nCounts|verifiedCounts/.test(JSON.stringify(data)));
+  assert.match(roi.support(s), /Thalamus 2遺伝子/);
+  assert.equal(roi.provenance(byId.T503, ['TH']), undefined);
+  const [cortex, deep] = await roi.compute({ section: s, genes: ['TH'],
+    scopes: [scope(s, 'Other'), scope(s, 'Tha')], fetchGenes: noAPI });
+  assert.equal(cortex.TH.mean, null);
+  assert.match(cortex.TH.reason, /未検証/);
+  assert.equal(deep.TH.n, 2);
+  assert.equal(deep.TH.mean, 0);
+});
+
 test('T503 raw vectors agree with published L4 and reproduce ROI intersections and measured zeros', async () => {
   const s = byId.T503, st = await reader.createCortical(s, bootstrap.catalogs.T503,
     unpack('data/t503/manifest.js'));

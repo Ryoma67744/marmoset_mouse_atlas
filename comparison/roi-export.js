@@ -14,7 +14,6 @@
     if (text.length > 32767) throw Error('項目が長すぎます。名称を短くして再試行してください。');
     return text;
   }
-  const pairing = report => report.reference ? '近傍参照' : '登録ペア';
 
   // Excel limits a single cell to 32,767 UTF-16 units. Keep long lists of
   // vertices and settings intact, even at a surrogate pair or escaped quote.
@@ -43,17 +42,25 @@
     }
     const stamp = now.toISOString();
     const id = [st, msi, stamp.replace(/[-:.]/g, '')].join('_');
+    const candidate = root.MsiStPairs?.getPairForSt(st);
+    const pair = !report.reference && candidate && candidate.section === msi && candidate.projectId === projectId
+      ? candidate : null;
+    const anatomical = pair?.adoption === 'anatomical_reference';
+    const pairing = report.reference ? '近傍参照' : anatomical ? '解剖学的参照' : '登録ペア';
     const guide = [
       ['対象', '比較名', report.title],
       ['対象', '条件', report.subtitle],
-      ['対象', '切片', 'MSI ' + msi + '　/　ST ' + st + '　' + pairing(report)],
+      ['対象', '切片', 'MSI ' + msi + '　/　ST ' + st + '　' + pairing],
       ['解釈', '別標本・座標未登録', '左右で個別に選択した領域の記述統計です。画素とbinの一対一の対応はありません。'],
       ['結合', 'comparison_id / scope_id', '同じ出力の中で、対応表の1行ごとにscope_idを付けています。名前が同じ場合もIDで照合します。'],
       ['対応表', '領域・層', 'layerは絞り込んだ層です。st_areaとst_polygonsにはSTの領域と自由ROIを記録します。空欄はその条件で絞り込んでいません。'],
+      ['対応表', 'st_areas_json', 'STラベルの一覧です。複数ラベルの和集合に、自由ROIの和集合と層の条件を適用し、各binを1回だけ数えます。'],
+      ['対応表', 'auto_key / st_only', 'auto_keyはST領域を自動選択した辞書の版と項目です。st_onlyが1の組はMSIを集計していません。'],
       ['MSI', 'raw / corrected', '原値はa.u.です。補正欄は有効な設定で計算した画素の平均です。補正条件、単位、有効数を確認してください。'],
       ['MSI', 'raw_q1_au / raw_q3_au', '原値の第1・第3四分位数です。raw_iqr_auはその差です。'],
       ['ST', 'mean_cp10k', '各binの遺伝子カウントを同じbinの総RNAカウントで割って10,000倍し、実測0のbinを含めて平均しています。'],
       ['ST', 'detection_pct', '検出率（%）は100 × 検出bin数 ÷ 遺伝子別の有効bin数。bin数は細胞数や個体数とは異なります。'],
+      ['ST', 'selected_bins', 'ST原カウントが未検証でも対象bin数を示します。表示用の値を発現量や検出率の集計に使用しません。'],
       ['数値', '0と空欄', '測定値0は数値の0です。空欄は未測定・算出不可・適用外などを表します。対象数と理由を併せて確認してください。'],
       ['品質確認', 'coverage_pct', 'MSIは補正有効画素数 ÷ 原値実測画素数、STは有効bin数 ÷ 選択bin数です。百分率で表示します。'],
       ['品質確認', 'excluded / reason_counts', 'MSIは原値実測のうち補正に使えない画素数と理由別件数、STは選択範囲内の対象外bin数を示します。'],
@@ -62,13 +69,19 @@
       ['遺伝子', 'gene_order', '選択した遺伝子を指定順に収録します。切片に未収録の場合も名前を残します。'],
       ['CSV', '文字列', '表計算ソフトで数式として解釈されるおそれがある文字列には、先頭にアポストロフィを付加しています。'],
     ];
+    if (anatomical) {
+      guide.push(['条件', 'auto_areas', '解剖学的参照としてMSIとの対応候補にしたST領域の一覧です。実際に選択した範囲は対応表に記録します。']);
+      guide.push(['条件', 'st_sources', 'STの由来ごとに、照合方法（verifiedBy）、照合対象（sha256Scope）、検証済みの収録遺伝子数（raw_gene_count）と選択中の検証済み遺伝子（verified_genes）を記録します。']);
+      guide.push(['品質確認', 'partial', 'STの対象binの一部だけで原カウントが確認できた場合です。未検証・未収録のbinは分母に含めません。']);
+    }
     const includeRatio = settings?.metric === 'ratio';
     if (includeRatio) {
       guide.push(['MSI', 'positive_d4_mean', '探索用。5-HTが実測され、D4-5-HTが有限かつ正である画素ごとに5-HTをD4-5-HTで割り、平均した値です。保存補正とは別に集計します。']);
     }
     const mapping = [], msiRows = [], stRows = [], qc = [], conditions = [];
     const metadata = { exported_at: stamp, app_version: root.APP_VERSION, st_section: st, msi_section: msi,
-      project_id: projectId, pairing: pairing(report), registration: 'not_registered', molecules, genes, relative: !!report.relative };
+      project_id: projectId, pairing, adoption: pair?.adoption, auto_areas: pair?.autoAreas,
+      registration: 'not_registered', molecules, genes, relative: !!report.relative };
     for (const [source, data] of [['comparison', metadata], ['settings', settings], ['evaluation', evaluation]]) {
       for (const [key, value] of Object.entries(data || {})) addSetting(conditions, source, key, value);
     }
@@ -81,11 +94,16 @@
     columns.forEach((column, index) => {
       const scope = scopeId(index);
       const { label, group, layer, geometry, bins } = column;
+      const selection = settings?.groups?.find(item => item.name === group);
+      const areas = column.areas ?? selection?.areas ?? (column.area ? [column.area] : []);
+      const stOnly = column.roiId === null;
+      const msiReason = column.reason || (stOnly ? '対象外（STのみ）' : '');
       mapping.push([scope, label, group, layer, msi, column.roiName, column.roiId, geometry,
-        st, column.area, column.polygons?.length ? JSON.stringify(column.polygons) : null, bins, pairing(report), column.reason]);
+        st, areas.join(' ∪ '), column.polygons?.length ? JSON.stringify(column.polygons) : null, bins, pairing, msiReason,
+        areas.length ? JSON.stringify(areas) : null, column.autoKey ?? selection?.autoKey, Number(stOnly)]);
       for (const molecule of molecules) {
         const m = column.stats?.[molecule] || {};
-        const reason = m.reason || column.reason || (!finite(m.median) ? '原値なし' : '');
+        const reason = m.reason || msiReason || (!finite(m.median) ? '原値なし' : '');
         const corrReason = m.correctedReason || (!finite(m.correctedMean) ? reason || '補正値なし' : '');
         const ratio = includeRatio && molecule === '5-HT';
         const coverage = m.coverage;
@@ -101,8 +119,9 @@
         const g = column.expression?.[gene] || {};
         const reason = g.reason || (!finite(g.mean) ? '有効な発現量なし' : '');
         stRows.push([scope, label, st, gene, g.mean, g.detected, g.n, g.pct, bins, reason]);
+        const status = !finite(g.mean) ? 'unavailable' : anatomical && g.n < bins ? 'partial' : 'ok';
         qc.push([scope, label, 'ST', gene, bins, null, null, g.n, difference(bins, g.n),
-          bins > 0 && finite(g.n) ? 100 * g.n / bins : null, finite(g.mean) ? 'ok' : 'unavailable', reason]);
+          bins > 0 && finite(g.n) ? 100 * g.n / bins : null, status, reason]);
       }
     });
 
@@ -113,7 +132,7 @@
     }
     return [
       table('説明', '01_guide', '区分 項目 説明', guide),
-      table('対応表', '02_scopes', 'scope_id label group layer msi_section msi_roi msi_roi_id roi_pixels st_section st_area st_polygons selected_bins pair_type msi_reason', mapping),
+      table('対応表', '02_scopes', 'scope_id label group layer msi_section msi_roi msi_roi_id roi_pixels st_section st_area st_polygons selected_bins pair_type msi_reason st_areas_json auto_key st_only', mapping),
       table('MSI', '03_MSI', 'scope_id label msi_section molecule roi_pixels measured_pixels raw_median_au raw_mean_au raw_q1_au raw_q3_au raw_iqr_au corrected_mean corrected_pixels method unit raw_reason corrected_reason' +
         (includeRatio ? ' positive_d4_mean positive_d4_pixels positive_d4_excluded positive_d4_reason' : ''), msiRows),
       table('ST', '04_ST', 'scope_id label st_section gene mean_cp10k detected_bins eligible_bins detection_pct selected_bins reason', stRows),

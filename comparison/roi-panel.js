@@ -66,7 +66,172 @@
       try { Promise.resolve(fn(event)).catch(e => message(e.message,true)); }
       catch(e) { message(e.message,true); }
     });
+    const auto=global.RoiAuto;
+    let added=[], candidates=[], initial=null, replaced=null;
+    // The untouched ST-only placeholder is not an additional proposal.
+    // Object identity distinguishes it from any manual or restored group.
+    function retained() { return groups.length===1 && groups[0]===initial ? [] : groups; }
+    function autoControl(tag,id,text) {
+      const e=el(tag,text);
+      e.id='rc-auto'+(id?'-'+id:'');
+      if (tag==='button') e.type='button';
+      return e;
+    }
+    function setupAuto() {
+      const toggle=autoControl('button','','STのROIを自動作成');
+      toggle.setAttribute('aria-controls','rc-auto-panel');
+      toggle.setAttribute('aria-expanded','false');
+      const undo=autoControl('button','undo','直前の追加を取り消す');
+      undo.hidden=true;
+      $('sources').append(toggle,undo);
+      const panel=autoControl('section','panel');
+      panel.className='rc-box';
+      panel.hidden=true;
+      panel.setAttribute('aria-label','STのROI候補');
+      const controls=el('div',null,'rc-row');
+      const field=(text,control)=>{const wrap=el('label',text);wrap.append(control);controls.append(wrap);};
+      const mode=autoControl('select','mode'), layer=autoControl('select','layer');
+      mode.append(option('比較候補','paired'),option('STの全領域から選択','all'));
+      layer.append(option('領域全体','all'),option('領域 × L1〜L6','layers'),...layers.map(l=>option(l,l)));
+      const filter=autoControl('input','search');
+      filter.type='search'; filter.placeholder='例　Caudate';
+      field('作成元 ',mode);field('層 ',layer);field('絞り込み ',filter);
+      controls.append(autoControl('button','close','閉じる'));
+      const table=autoControl('div','table');
+      table.className='rc-data';
+      const actions=el('div',null,'rc-row');
+      const status=autoControl('span','status'), add=autoControl('button','add','選択を追加');
+      add.className='rc-primary';
+      status.setAttribute('role','status');
+      const all=check('表示中をすべて選択','all',false);
+      all.firstChild.id='rc-auto-all';
+      actions.append(all,status,add);
+      panel.append(controls,autoControl('p','note'),table,actions,
+        el('p','8近傍で数えた全成分を保持。領域 × 層では該当binのある層のみ表示し、L2-AlloはL2に含めません。追加後は各組の「範囲」で複数領域・層・自由ROIを指定できます。'));
+      $('groups').before(panel);
+      listen('auto',()=>{
+        if (!panel.hidden) return closeAuto();
+        if (!ctx || editor?.editing()) throw Error('読込または自由ROIの編集を完了してください。');
+        panel.hidden=false;toggle.setAttribute('aria-expanded','true');
+        mode.value=auto.approvedAreas(ctx.section,registry()).some(a=>ctx.section.region.categories.includes(a))?'paired':'all';
+        layer.value='all';filter.value='';
+        refreshAuto();
+      });
+      listen('auto-close',()=>closeAuto());
+      listen('auto-mode',refreshAuto,'change');
+      listen('auto-layer',refreshAuto,'change');
+      listen('auto-search',filterAuto,'input');
+      listen('auto-table',autoStatus,'change');
+      listen('auto-all',()=>{
+        for (const box of $('auto-table').querySelectorAll('tr:not([hidden]) input:enabled')) box.checked=$('auto-all').checked;
+        autoStatus();
+      },'change');
+      listen('auto-add',()=>{
+        if (!ctx || panel.hidden || editor?.editing()) return;
+        const keep=retained();
+        const batch=auto.additions(keep,checkedAuto(),$('layer').value);
+        if (!batch.length) return;
+        added=batch;replaced=keep.length?null:initial;
+        const first=keep.length;
+        groups=keep.concat(batch);
+        groupInputs();edited(first);
+        message(batch.length+'組を追加しました。'+(replaced?'':'既存の組は保持しています。'));
+      });
+      listen('auto-undo',()=>{
+        if (!ctx || !added.length || editor?.editing()) return;
+        const keep=groups.filter(g=>!added.includes(g));
+        if (replaced) keep.unshift(replaced);
+        if (!keep.length) throw Error('比較する組を1件以上残してください。');
+        groups=keep; added=[];replaced=null; groupInputs(); edited(0);
+        message('直前に自動追加した未編集の組を取り消しました。');
+      });
+    }
+    function sourceLabel(source,section) {
+      if (source.mode==='reference') return '近傍参照';
+      return section?.atlasExtra || global.MsiStPairs?.getPairForSt(section?.id)?.adoption==='anatomical_reference'
+        ? '解剖学的参照' : '登録ペア';
+    }
+    function registry() { return global.MsiStPairs?.getPairForSt(ctx.section.id); }
+    function closeAuto(restoreHighlight=true) {
+      if ($('auto-panel').hidden) return;
+      $('auto-panel').hidden=true;$('auto').setAttribute('aria-expanded','false');
+      $('auto-table').replaceChildren();candidates=[];
+      if (restoreHighlight) {
+        if (report) showValues(); else preview(focusGroup);
+      }
+    }
+    function checkedAuto() {
+      return Array.from($('auto-table').querySelectorAll('tr:not([hidden]) input:checked'),i=>candidates[Number(i.value)]);
+    }
+    function autoStatus() {
+      const count=checkedAuto().length, keep=retained().length, room=12-keep;
+      const n=$('auto-table').querySelectorAll('tr:not([hidden]) input:enabled').length;
+      $('auto-all').disabled=!n;
+      $('auto-all').checked=!!n && count===n;
+      $('auto-all').indeterminate=count>0 && count<n;
+      const status=$('auto-status');
+      status.classList.toggle('rc-warning',count>room);
+      status.textContent=(keep?'既存 '+keep+'組':'初期のST全域を置換')+'　追加可能 '+room+'組'+(count>room?'　12組までです。分けて比較してください。':'');
+      $('auto-add').textContent='選択した'+count+'件を追加';
+      $('auto-add').disabled=!count || count>room;
+    }
+    function filterAuto() {
+      const query=auto.normalized($('auto-search').value);
+      let visible=0;
+      for (const row of $('auto-table').querySelectorAll('tbody tr')) {
+        row.hidden=!candidates[Number(row.dataset.index)].keywords.includes(query);
+        if (!row.hidden) visible++;
+      }
+      $('auto-table').querySelector('table').hidden=!visible;
+      $('auto-table').querySelector('p').hidden=!!visible;
+      autoStatus();
+    }
+    function refreshAuto() {
+      if (!ctx || $('auto-panel').hidden) return;
+      const s=ctx.section;
+      candidates=auto.candidates(s,ctx.msi,registry(),$('auto-layer').value,$('auto-mode').value==='paired');
+      let genes=[];
+      try { genes=cfg.parseGenes($('genes').value,catalog); } catch { /* Input validation occurs on run. */ }
+      const verified=s.atlasExtra?genes.filter(g=>RoiST.canQuantify(s,g)):[];
+      const table=el('table'), head=table.createTHead().insertRow(), body=table.createTBody();
+      for (const label of ['採用','MSI保存ROI','画素','ST領域','層','bin','成分','判定',...(s.atlasExtra?['ST定量']:[]),'地図']) head.append(el('th',label));
+      candidates.forEach((c,i)=>{
+        const g=c.group, row=body.insertRow(), box=el('input');
+        const duplicate=auto.duplicate(groups,g,$('layer').value);
+        row.dataset.index=i;
+        box.type='checkbox';box.value=String(i);
+        box.disabled=duplicate;box.checked=!duplicate && !!c.roi;
+        const description=g.area+(g.layer==='all'?'':' '+g.layer);
+        box.setAttribute('aria-label',description+' を追加');
+        row.insertCell().append(box);
+        for (const value of [c.roi?.name||'STのみ',c.roi?fmt(c.geometry):'—',g.area,g.layer==='all'?'全域':g.layer,
+          fmt(c.indices.length),fmt(c.sizes.length),duplicate?'追加済み':c.reason||'一意に対応']) row.insertCell().textContent=value;
+        row.cells[6].title=c.sizes.map(fmt).join(' + ')+' bin';
+        if (s.atlasExtra) {
+          const sources=s.sources.filter(src=>c.indices.some(j=>j>=src.offset && j<src.offset+src.n));
+          const available=verified.filter(g=>sources.some(src=>src.rawGenes?.includes(g)));
+          const cell=row.insertCell();
+          cell.textContent=!genes.length?'遺伝子未指定':available.length?available.length+'/'+genes.length+' 遺伝子':'未検証・NA';
+          cell.title=sources.map(src=>src.id).join('、')+(available.length?'　'+available.join('、'):'');
+        }
+        const button=el('button','確認');
+        button.setAttribute('aria-label',description+' を地図で確認');
+        button.onclick=()=>{
+          if (!ctx || editor?.editing()) return;
+          const layer=g.layer==='all'?'':g.layer;
+          highlight(g,layer,false);jump($('map-info'));
+        };
+        row.insertCell().append(button);
+      });
+      const unassigned=s.region.values.reduce((n,v)=>n+Number(s.region.categories[v]==='None'),0);
+      $('auto-note').textContent='別標本・独立座標。'+(ctx.msi?'承認範囲で一意に対応する組だけを初期選択します。':'MSI未読込です。ST単独で確認する領域を選択してください。')+
+        '表示中のチェックのみ追加します。領域未割当 '+fmt(unassigned)+' bin（対象外）。'+
+        (s.atlasExtra?'ST定量は検証済みの原値のみ。未検証はNAです。':'');
+      $('auto-table').replaceChildren(table,el('p','該当する候補がありません。作成元・層・検索語を変更してください。'));
+      filterAuto();
+    }
     function invalidate() {
+      closeAuto(false);
       task++; report = null; current = 0; maskLists = [];
       $('results').hidden = $('jump').hidden = true;
       $('plot').replaceChildren(); $('detail').replaceChildren(); $('download-status').textContent = '';
@@ -81,7 +246,15 @@
       });
       return [{name:'全域',roiId:ctx.msi ? '' : null,area:'',ids:[]}];
     }
+    function forgetAddition(g,renamed=false) {
+      if (g===initial) initial=null;
+      if (!renamed) delete g.autoKey;
+      added=added.filter(item=>item!==g);
+      $('auto-undo').hidden=!added.length;
+    }
     function groupInputs() {
+      added=added.filter(item=>groups.includes(item));
+      $('auto-undo').hidden=!added.length;
       $('groups').replaceChildren();
       const labels = ctx.section.region.categories;
       groups.forEach((g,i) => {
@@ -102,25 +275,62 @@
         msi.value = g.roiId === null ? '-' : g.roiId === '' ? '*' : 'r'+g.roiId;
         const area = field('ST領域',el('select'));
         area.append(option('全領域',''));
-        for (const v of labels) if (v) area.append(option(v === 'None' ? '注釈なし（None）':v,v));
-        area.value = g.area;
-        const d=el('details'), title=el('summary'), choices=el('div');
+        const display=v=>v==='None'?'注釈なし（None）':v;
+        for (const v of labels) if (v) area.append(option(display(v),v));
+        const d=el('details'), title=el('summary'), options=el('div');
+        const union=el('div',null,'rc-areas'), level=el('div',null,'rc-level'), choices=el('div',null,'rc-areas');
         d.className='rc-polys';
-        function labelPolygons() { title.textContent = g.ids.length ? '自由ROI ' + g.ids.length + '件' : '自由ROIで限定'; }
-        labelPolygons();
+        for (const value of ['', 'all', ...layers]) {
+          const label=check(value==='all'?'全域':value || '共通',value,(g.layer || '')===value);
+          const radio=label.firstChild;
+          radio.type='radio';radio.name='rc-group-layer-'+i;
+          level.append(label);
+        }
+        for (const v of labels) if (v) union.append(check(display(v),v,(g.areas || [g.area]).includes(v)));
+        const joined=option('','*');
+        function syncSummary() {
+          joined.remove();
+          if (g.areas?.length>1) {
+            joined.textContent=g.areas.join(' ∪ ');area.prepend(joined);area.value='*';
+          } else area.value=g.areas?.[0] || g.area;
+          title.textContent='範囲　'+(g.layer==='all'?'全域':g.layer || '共通')+(g.ids.length?'・自由 '+g.ids.length:'');
+        }
+        syncSummary();
         if (!polygons.length) choices.append(el('p','下のST地図でROIを作成できます。'));
         else for (const p of polygons) choices.append(check(p.name,p.id,g.ids.includes(p.id)));
-        choices.append(el('p','複数選択は和集合。ST領域・層との交差で集計します。'));
-        d.append(title,choices);
+        options.append(el('strong','この組の層'),level,
+          el('p','「共通」で上の対象範囲を使用します。'),el('strong','ST領域の和集合'),el('p','未選択で全領域。'),union,
+          el('strong','自由ROIで限定'),choices,el('p','複数選択は和集合。ST領域・層との交差で集計します。'));
+        d.append(title,options);
         const remove=el('button','削除'); remove.disabled=groups.length<2;
         remove.setAttribute('aria-label','比較する組を削除 '+(i+1));
         row.append(d,remove);
-        const update=()=>{
-          g.name=name.value; g.roiId=msi.value==='-' ? null : msi.value==='*' ? '' : msi.value.slice(1);
-          g.area=area.value; g.ids=readChecks(choices); labelPolygons(); edited(i);
-        };
         row.addEventListener('focusin',()=>{ focusGroup=i; });
-        row.addEventListener('input',update);
+        row.addEventListener('input',event=>{
+          const target=event.target;
+          if (target===name) {
+            g.name=name.value;
+            forgetAddition(g,true);
+          } else {
+            forgetAddition(g);
+            if (target===msi) g.roiId=msi.value==='-' ? null : msi.value==='*' ? '' : msi.value.slice(1);
+            if (target===area && area.value!=='*') {
+              g.area=area.value;delete g.areas;
+              for (const input of union.querySelectorAll('input')) input.checked=g.area===input.value;
+            }
+            if (union.contains(target)) {
+              const values=readChecks(union);
+              g.area=values[0] || '';
+              if (values.length>1) g.areas=values; else delete g.areas;
+            }
+            if (level.contains(target)) {
+              if (target.value) g.layer=target.value; else delete g.layer;
+            }
+            if (choices.contains(target)) g.ids=readChecks(choices);
+            syncSummary();
+          }
+          edited(i);
+        });
         remove.onclick=()=>{ groups.splice(i,1); groupInputs(); edited(0); };
         $('groups').append(row);
       });
@@ -129,22 +339,28 @@
 
     function scope(g, layer) {
       const indices = g.ids.length ? RoiPolygon.indices(ctx.section, polygons, g.ids) : null;
-      return {area:g.area,layer,custom:!!g.ids.length,
-        indices:RoiST.indices(ctx.section,g.area,layer,indices)};
+      return {area:g.area,areas:g.areas,autoKey:g.autoKey,layer,custom:!!g.ids.length,
+        indices:RoiST.indices(ctx.section,g.areas || g.area,layer,indices)};
     }
     function measure(g,layer,molecules) {
       if (g.roiId == null || !ctx.msi) return {stats:{},mask:null,geometry:null,reason:ctx.msi?'対象外（STのみ）':'未読込'};
       return ctx.msi.measure(g.roiId,layer,molecules);
     }
+    function groupLabel(g,layer) {
+      return layer && !g.name.endsWith('・'+layer) ? g.name+'・'+layer : g.name;
+    }
+    function highlight(g,layer,split) {
+      const st=scope(g,layer), m=measure(g,layer,[]);
+      const name = groupLabel(g,layer) + (split?'（層分割前）':'');
+      const label = name + '　MSI ' + (m.reason || fmt(m.geometry)+' 画素') + '　/　ST ' + fmt(st.indices.length) + ' bin・'+fmt(auto.components(ctx.section,st.indices).length)+'成分';
+      $('counts').textContent = $('highlight').textContent = label;
+      adapter.highlight({mask:m.mask,indices:st.indices});
+    }
     function preview(i) {
       if (!ctx || !open || !groups[i]) return;
       focusGroup=i;
-      const g=groups[i], layer=layers.includes($('layer').value)?$('layer').value:'';
-      const st=scope(g,layer), m=measure(g,layer,[]);
-      const name = g.name + (layer ? '・'+layer:'') + ($('layer').value==='layers'?'（層分割前）':'');
-      const label = name + '　MSI ' + (m.reason || fmt(m.geometry)+' 画素') + '　/　ST ' + fmt(st.indices.length) + ' bin';
-      $('counts').textContent = $('highlight').textContent = label;
-      adapter.highlight({mask:m.mask,indices:st.indices});
+      const g=groups[i], value=g.layer || $('layer').value;
+      highlight(g,layers.includes(value)?value:'',value==='layers');
     }
     function edited(i=focusGroup) {
       invalidate(); preview(i);
@@ -158,9 +374,9 @@
         genes=cfg.parseGenes($('genes').value,catalog);
         const absent=genes.filter(g=>!catalog.has(g));
         if (absent.length) hint='この切片の未収録候補（NA）　'+absent.join('、');
-        if (ctx && groups.some(g => g.ids.length || g.area && ($('layer').value!=='all' || !['V1','V2'].includes(g.area)))) {
+        if (ctx && (ctx.section.atlasExtra || groups.some(g => g.ids.length || g.areas || g.area && ((g.layer || $('layer').value)!=='all' || !['V1','V2'].includes(g.area))))) {
           const unavailable=genes.filter(g => catalog.has(g) && !RoiST.canQuantify(ctx.section,g));
-          if (unavailable.length) hint+='　自由ROI・領域内の層別では未収録（NA）　'+unavailable.join('、');
+          if (unavailable.length) hint+=(ctx.section.atlasExtra?'　検証済み原値なし（NA）　':'　自由ROI・領域内の層別では未収録（NA）　')+unavailable.join('、');
         }
       } catch (e) { hint=e.message; }
       $('choices').textContent = molecules.join('・') + '　/　' + genes.slice(0,4).join('、') + (genes.length>4?' ほか'+(genes.length-4)+'件':'');
@@ -195,7 +411,9 @@
           const valid=new Set(items.map(p=>p.id));
           const removed=groups.some(g=>g.ids.some(key=>!valid.has(key)));
           for (const g of groups) g.ids=g.ids.filter(key=>valid.has(key));
-          if (id && !groups.some(g=>g.ids.includes(id))) groups[focusGroup].ids.push(id);
+          if (id && !groups.some(g=>g.ids.includes(id))) {
+            forgetAddition(groups[focusGroup]);groups[focusGroup].ids.push(id);
+          }
           groupInputs(); edited();
           message(removed?'削除された自由ROIを選択から外しました。残る範囲を確認してください。':'自由ROIを更新しました。対象の組とST領域を確認してください。',removed);
         }
@@ -268,7 +486,7 @@
       $('highlight').textContent=c.label+'　MSI '+(c.reason||fmt(c.geometry)+' 画素')+'　/　ST '+fmt(c.bins)+' bin';
       const node=$('detail'); node.replaceChildren();
       const name = c.roiName + (c.layer ? ' ∩ '+c.layer : '');
-      node.append(el('p','MSI　'+name+'　 /　ST　'+(c.area||'全域')+(c.polygons.length?' ∩ ('+c.polygons.join(' ∪ ')+')':'')+(c.layer?' ∩ '+c.layer:'')+'　　'+(c.reason||fmt(c.geometry)+' 画素')+' ・ '+fmt(c.bins)+' bin'));
+      node.append(el('p','MSI　'+name+'　 /　ST　'+(c.areas?.join(' ∪ ')||c.area||'全域')+(c.polygons.length?' ∩ ('+c.polygons.join(' ∪ ')+')':'')+(c.layer?' ∩ '+c.layer:'')+'　　'+(c.reason||fmt(c.geometry)+' 画素')+' ・ '+fmt(c.bins)+' bin'));
       const legend=el('div',null,'rc-legend');
       report.series.forEach(s=>{
         const button=el('button',null,'rc-value');
@@ -307,6 +525,7 @@
     }
     async function run() {
       const settings=read(), token=++task;
+      closeAuto(false);
       const {section,source,msi}=ctx;
       $('results').hidden=$('jump').hidden=true; $('run').disabled=true;
       $('download-status').textContent='';
@@ -316,9 +535,10 @@
         const columns=[], scopes=[], masks=[];
         for (const g of settings.groups) {
           const roiName=g.roiId==null?'STのみ':msi.rois.find(r=>r.id===g.roiId)?.name||'全測定範囲';
-          for (const layer of settings.layer==='layers'?layers:[settings.layer==='all'?'':settings.layer]) {
+          const value=g.layer || settings.layer;
+          for (const layer of value==='layers'?layers:[value==='all'?'':value]) {
             const st=scope(g,layer), m=measure(g,layer,settings.molecules);
-            columns.push({group:g.name,label:g.name+(layer?'・'+layer:''),layer,area:g.area,roiId:g.roiId,roiName,
+            columns.push({group:g.name,label:groupLabel(g,layer),layer,area:g.area,areas:g.areas,autoKey:g.autoKey,roiId:g.roiId,roiName,
               polygons:g.ids.map(id=>polygons.find(p=>p.id===id).name),
               bins:st.indices.length,geometry:m.geometry,reason:m.reason,stats:m.stats});
             scopes.push(st);masks.push({indices:st.indices,mask:m.mask});
@@ -327,14 +547,14 @@
         const data=await RoiST.compute({section,scopes,genes:settings.genes,fetchGenes:adapter.fetchGenes});
         if(token!==task) return;
         columns.forEach((c,i)=>{ c.expression=data[i]; });
-        const title=source.section+' × '+section.id+'　'+(settings.reference?'近傍参照':'登録ペア')+' ・ 別標本、座標未登録';
-        const subtitle='MSI '+selectedText('metric')+'　/　ST '+selectedText('st-metric')+'　/　'+selectedText('layer');
+        const title=source.section+' × '+section.id+'　'+sourceLabel(source,section)+' ・ 別標本、座標未登録';
+        const subtitle='MSI '+selectedText('metric')+'　/　ST '+selectedText('st-metric')+'　/　'+(settings.groups.some(g=>g.layer)?'各組の指定層を優先':selectedText('layer'));
         maskLists=masks;
         const firstGene=settings.genes.find(g=>catalog.has(g) && RoiST.canQuantify(section,g));
         adapter.focus('ST',firstGene);
         if(msi) adapter.focus('MSI',settings.metric==='ratio'?'5-HT':settings.molecules[0]);
         report={...settings,title,subtitle,settings,columns,series:seriesFor(columns,settings),
-          evaluation:{profile:msi?.profile||null,fingerprint:settings.fingerprint}};
+          evaluation:{profile:msi?.profile||null,fingerprint:settings.fingerprint,st_sources:RoiST.provenance(section,settings.genes)}};
         $('column').replaceChildren(...columns.map((c,i)=>option(c.label,String(i))));
         $('results').hidden=$('jump').hidden=false;
         render();
@@ -357,7 +577,7 @@
       catch { /* Invalid drafts are never applied to a different section. */ }
     }
     function detach() {
-      preserve(); binding++; ctx=null; editor?.destroy(); editor=null;
+      preserve(); initial=replaced=null;added=[];$('auto-undo').hidden=true;binding++; ctx=null; editor?.destroy(); editor=null;
       invalidate(); $('run').disabled=true;
       $('groups').replaceChildren(); $('counts').textContent=''; $('support').textContent='';
       $('highlight').textContent=''; $('source').replaceChildren();
@@ -369,10 +589,10 @@
       detach();
       const id=binding;
       const {section,source,loaded,token}=next;
-      $('context').textContent=source.section+' × '+section.id+'　'+(source.mode==='reference'?'近傍参照':'登録ペア')+'　｜　別標本・座標未登録';
+      $('context').textContent=source.section+' × '+section.id+'　'+sourceLabel(source,section)+'　｜　別標本・座標未登録';
       $('setup').setAttribute('aria-busy','true');
       $('source-wrap').hidden=next.sources.length<2;
-      $('source').replaceChildren(...next.sources.map(s=>option(s.section+(s.mode==='reference'?'（近傍参照）':'（登録ペア）'),s.projectId)));
+      $('source').replaceChildren(...next.sources.map(s=>option(s.section+'（'+sourceLabel(s,section)+'）',s.projectId)));
       $('source').value=source.projectId;
       message('比較用データを確認しています…');
       if (!section || next.loading) return;
@@ -387,9 +607,13 @@
         $('name').value='';
         try {refreshSaved();refreshSets();} catch(e) {incident='このブラウザの保存領域が利用できません。JSON出力をご利用ください。';}
         const visual=['V1','V2'].every(k=>section.region.categories.includes(k));
-        $('visual').hidden=!visual;
+        $('visual').hidden=!visual || !!section.atlasExtra;
         polygons=[];groups=defaults(visual);focusGroup=0;
         $('layer').value=(!visual || msi?.rois.some(r=>r.kind==='cortical-layer'))?'layers':'all';
+        if (section.atlasExtra) {
+          initial={name:'ST全域',area:'',roiId:null,ids:[]};groups=[initial];
+          $('layer').value='all';
+        }
         if (section.id==='T462') {
           const cd=msi?.rois.filter(r=>r.name.trim().toLowerCase()==='caudate');
           if (cd?.length===1 && section.region.categories.includes('Cd')) {
@@ -413,7 +637,7 @@
           }
         }
         groupInputs();installEditor();edited();
-        message(incident||warning||(!msi?'MSIは未読込です。ST単独で利用できます。': '候補を表示しています。左右の範囲を確認してから比較してください。'),!!warning);
+        message(incident||warning||(section.atlasExtra?'「STのROIを自動作成」で比較候補と対象bin数を確認できます。':!msi?'MSIは未読込です。ST単独で利用できます。': '候補を表示しています。左右の範囲を確認してから比較してください。'),!!warning);
         adapter.redraw();
       } catch(e) {
         if(id===binding) message('比較用データを準備できません。'+e.message+'　「MSI・ROIを再読込」で再試行できます。',true);
@@ -436,6 +660,7 @@
         adapter.reset();
       }
     }
+    setupAuto();
     listen('open',()=>toggle(true));
     listen('normal',()=>toggle(false));
     listen('source',()=>adapter.source($('source').value),'change');
@@ -448,10 +673,13 @@
     listen('back',()=>jump($('setup')));
     listen('jump',()=>jump($('results')));
     listen('add',()=>{
-      groups.push({name:'比較 '+(groups.length+1),roiId:null,area:'',ids:[]});
+      initial=null;groups.push({name:'比較 '+(groups.length+1),roiId:null,area:'',ids:[]});
       groupInputs();edited(groups.length-1);
     });
-    for (const id of ['layer','metric','st-metric','molecules','genes']) listen(id,()=>edited(),'input');
+    for (const id of ['layer','metric','st-metric','molecules','genes']) listen(id,()=>{
+      if (id==='layer') initial=null;
+      edited();
+    },'input');
     listen('modes',event=>{
       if (event.target.dataset.mode) {mode=event.target.dataset.mode; render();}
     });
@@ -522,7 +750,7 @@
       } finally {$(format).disabled=false;}
     });
     function pick(kind,value) {
-      if(!ctx || !open || editor?.editing()) return;
+      if(!ctx || !open || editor?.editing() || !$('auto-panel').hidden) return;
       const isMsi=kind==='MSI';
       const match=maskLists.findIndex(m=>!isMsi && m.indices.includes(value));
       if (match>=0) { select(match);return; }
@@ -536,12 +764,13 @@
       // Unmatched map clicks may change a draft, never replace a confirmed pair.
       if(report) return;
       const g=groups[focusGroup];
+      forgetAddition(g);
       if(isMsi) g.roiId=value;
-      else g.area=ctx.section.region.categories[ctx.section.region.values[value]]||'';
+      else {g.area=ctx.section.region.categories[ctx.section.region.values[value]]||'';delete g.areas;}
       groupInputs();edited();
     }
     toggle(new URLSearchParams(location.search).get('view')==='roi');
-    return {bind,pick,redraw:()=>editor?.redraw()};
+    return {bind,pick,toggle,redraw:()=>editor?.redraw()};
   }
   global.RoiPanel={mount};
 })(window);

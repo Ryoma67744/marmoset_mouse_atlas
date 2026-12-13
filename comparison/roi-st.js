@@ -35,6 +35,11 @@
   }
 
   async function version(s) {
+    // Additional sections have a local display panel, not cortical profiles.
+    // Bind saved settings to the bin order, labels and verified panel as well.
+    if (s.atlasExtra) return hash(['roi-extra-v1', s.id, s.x, s.y, s.layer, s.region,
+      s.dataSha256, Object.keys(s.genes), s.sources.map(src => [src.id, src.offset, src.n, src.nCounts]),
+      s.verifiedCounts || {}]);
     const summary = await global.STLayerData.loadProfiles(s.id);
     catalogs.set(s, new Set(summary.genes));
     const raw = s.id === 'T462'
@@ -42,7 +47,26 @@
       : await descriptor(s.id);
     return hash(['roi-cp10k-v1', s.id, s.x, s.y, s.layer, s.region, summary.meta.dataSha256, raw]);
   }
+  function verifiedGenes(s, src) {
+    // A gene may be present in only one source block of a section.
+    return Object.keys(s.verifiedCounts || {}).filter(gene => {
+      const values = s.verifiedCounts[gene];
+      if (!Array.isArray(values) || values.length !== s.x.length) return false;
+      for (let i = src.offset; i < src.offset + src.n; i++) {
+        if (Number.isSafeInteger(values[i]) && values[i] >= 0) return true;
+      }
+      return false;
+    });
+  }
   function support(s) {
+    if (s.atlasExtra) {
+      const verified = s.sources.flatMap(src => {
+        const count = verifiedGenes(s, src).length;
+        return count ? [src.id + ' ' + count + '遺伝子'] : [];
+      });
+      return (verified.length ? 'ST定量は原カウント検証済みの範囲に限ります（' + verified.join('、') + '）。' :
+        '対象bin数を確認できます。') + '未検証の範囲はNAとし、表示用の値は集計しません。';
+    }
     if (full(s.id)) return s.id === 'T462'
       ? '自由ROIに対応。由来ごとの未収録遺伝子を分母から除外します。'
       : '全収録遺伝子で領域・層・自由ROIの集計ができます。';
@@ -56,6 +80,11 @@
   // Call after panel() or version(). For full-shard sections the public
   // section catalog determines whether a requested gene exists.
   function canQuantify(s, gene) {
+    if (s.atlasExtra) {
+      const values = s.verifiedCounts?.[gene];
+      return Array.isArray(values) && values.length === s.x.length &&
+        values.some(v => Number.isSafeInteger(v) && v >= 0);
+    }
     if (s.id === 'T462') return s.sources.some(source => source.genes.includes(gene));
     if (s.id === 'T503') return catalogs.get(s)?.has(gene) ?? own(s.genes, gene);
     const ref = catalog?.[s.id];
@@ -106,7 +135,24 @@
     return cache.get(s);
   }
   async function panel(s) {
+    if (s.atlasExtra) return s.verifiedCounts || {};
     return full(s.id) ? {} : (await load(s))?.extra || {};
+  }
+  // Export provenance only, never expression or per-bin arrays.
+  function provenance(s, genes) {
+    if (!s.atlasExtra) return;
+    return {
+      section_sha256: s.dataSha256,
+      sources: s.sources.map(src => {
+        const available = verifiedGenes(s, src);
+        return {
+          id: src.id, bins: src.n, metadata_sha256: src.metadataSha256,
+          url: src.url, sha256: src.sha256, sha256Scope: src.sha256Scope,
+          verifiedBy: available.length ? src.verifiedBy : 'ST原カウント未検証',
+          raw_gene_count: available.length, verified_genes: genes.filter(gene => available.includes(gene))
+        };
+      })
+    };
   }
 
   // Bins are identified by the verified native coordinate order. Multiple
@@ -121,10 +167,15 @@
         selected[i] = 1;
       }
     }
-    const a = s.region.categories.indexOf(area), l = s.layer.categories.indexOf(layer);
+    // A label union intersects both the polygon union and the layer filter.
+    // Walk native bins once, even when the same label or polygon repeats.
+    const areas = Array.isArray(area) ? area : area ? [area] : null;
+    const codes = areas && new Set(areas.map(name => s.region.categories.indexOf(name)));
+    const l = layer && layer !== 'all' ? s.layer.categories.indexOf(layer) : null;
+    if (codes?.has(-1) || l === -1) return result;
     for (let i = 0; i < n; i++) {
-      if ((!selected || selected[i]) && (!area || s.region.values[i] === a) &&
-          (!layer || s.layer.values[i] === l)) result.push(i);
+      if ((!selected || selected[i]) && (!codes || codes.has(s.region.values[i])) &&
+          (l === null || s.layer.values[i] === l)) result.push(i);
     }
     return result;
   }
@@ -151,7 +202,7 @@
   // A whole cortex can be reconstructed from count-weighted disjoint layers
   // when all bins have one of the six labels (T462 cannot use this shortcut).
   function profileGroups(s, scope, summary) {
-    if (scope.custom || (scope.area && scope.layer)) return null;
+    if (scope.custom || Array.isArray(scope.area) || (scope.area && scope.layer)) return null;
     const group = scope.area || scope.layer;
     const names = group ? [group] : summary.layers;
     if (names.some(g => !summary.groups.includes(g))) return null;
@@ -168,17 +219,45 @@
     return row(rows.reduce((v, r) => v + r.mean * r.n, 0) / n,
       rows.reduce((v, r) => v + r.detected, 0), n);
   }
+  // Never substitute display intensities or another section's precomputed
+  // profile. A missing gene/source remains missing; a verified zero counts.
+  function computeExtra(s, genes, selections, result) {
+    const counts = [];
+    for (const source of s.sources) {
+      check(source.offset === counts.length && source.n === source.nCounts.length);
+      for (const total of source.nCounts) counts.push(total);
+    }
+    check(counts.length === s.x.length);
+    for (const gene of genes) {
+      const values = canQuantify(s, gene) ? s.verifiedCounts[gene] : null;
+      selections.forEach(({indices}, i) => {
+        if (!indices.length) result[i][gene] = absent('対象binなし');
+        else if (!values) result[i][gene] = absent('ST原カウント未検証');
+        else {
+          const stat = aggregate(indices, counts, values);
+          if (stat.n === null) stat.reason = '対象範囲でST原カウント未検証・未収録';
+          else if (stat.n < indices.length) stat.reason = '未検証・未収録の' + (indices.length - stat.n) + ' binを除外';
+          result[i][gene] = stat;
+        }
+      });
+    }
+    return result;
+  }
   async function compute({ section: s, genes, scopes, fetchGenes }) {
+    const result = scopes.map(() => Object.create(null));
+    const selections = scopes.map(scope => {
+      const areas = scope.areas ?? scope.area;
+      const area = Array.isArray(areas) && areas.length === 1 ? areas[0] : areas;
+      const layer = scope.layer === 'all' ? '' : scope.layer;
+      return { ...scope, area, layer, indices: indices(s, area, layer, scope.indices) };
+    });
+    const list = [...new Set(genes)];
+    if (s.atlasExtra) return computeExtra(s, list, selections, result);
     const summary = await global.STLayerData.loadProfiles(s.id);
     check(summary);
-    const result = scopes.map(() => Object.create(null));
-    const selections = scopes.map(scope => ({
-      ...scope, indices: indices(s, scope.area, scope.layer, scope.indices)
-    }));
     const groups = selections.map(scope => profileGroups(s, scope, summary));
     const spatialNeeded = selections.some((scope, i) => scope.indices.length && !groups[i]);
     const data = spatialNeeded ? await load(s) : null;
-    const list = [...new Set(genes)];
     // Fetch a bounded number of local count shards; failed reads propagate to
     // the caller, never yielding a partial "successful" matrix.
     for (let p = 0; p < list.length; p += 8) {
@@ -203,7 +282,7 @@
     }
     return result;
   }
-  const api = { compute, indices, support, version, panel, canQuantify };
+  const api = { compute, indices, support, version, panel, canQuantify, provenance };
   global.RoiST = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'object' ? window : globalThis);

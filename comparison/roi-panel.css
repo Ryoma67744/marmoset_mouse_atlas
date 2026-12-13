@@ -83,6 +83,28 @@
  #marmoset-st-mock .rc-switch button{padding:6px 9px;font-size:13px}
  #marmoset-st-mock .rc-row label{max-width:100%}
 }
-#marmoset-st-mock #rc-run.rc-primary{color:var(--mx-panel)}
+#marmoset-st-mock :is(#rc-run,#rc-auto-add).rc-primary{color:var(--mx-panel)}
 #marmoset-st-mock #rc-availability:empty{display:none}
 #marmoset-st-mock .rc-panel .rc-data th{top:-1px}
+#marmoset-st-mock #rc-auto{color:var(--rc-green);background:var(--rc-soft);border-color:var(--rc-green)}
+#marmoset-st-mock #rc-auto-panel{min-width:0;grid-template-columns:minmax(0,1fr);border-left:3px solid var(--rc-green)}
+#marmoset-st-mock #rc-auto-table{max-height:min(45vh,360px);background:var(--mx-panel)}
+#marmoset-st-mock #rc-auto-table p{padding:9px}
+#marmoset-st-mock #rc-auto-table tbody tr:has(input:checked){background:var(--rc-soft)}
+#marmoset-st-mock #rc-auto-table :is(td,th):is(:nth-child(3),:nth-child(6),:nth-child(7)){text-align:right}
+#marmoset-st-mock #rc-auto-table :is(td,th):first-child{position:sticky;left:0;background:var(--mx-panel)}
+#marmoset-st-mock #rc-auto-table th:first-child{z-index:2}
+#marmoset-st-mock #rc-auto-table td:last-child{min-width:70px}
+#marmoset-st-mock #rc-auto-close{margin-left:auto}
+#marmoset-st-mock .rc-group>label{min-width:0}
+#marmoset-st-mock .rc-polys>div{max-height:min(55vh,420px);width:min(305px,73vw)}
+#marmoset-st-mock .rc-polys :is(.rc-level,.rc-areas){display:flex;gap:6px 10px;flex-wrap:wrap}
+#marmoset-st-mock .rc-polys .rc-areas{max-height:130px;overflow:auto}
+#marmoset-st-mock .rc-polys label{display:flex;gap:3px;align-items:center;cursor:pointer}
+#marmoset-st-mock .rc-level input{accent-color:var(--rc-green);margin:0;min-height:15px}
+@media(max-width:850px){
+ #marmoset-st-mock #rc-auto-panel :is(label,input,select){max-width:100%;min-width:0}
+ #marmoset-st-mock #rc-auto-panel label{display:grid;gap:4px}
+ #marmoset-st-mock #rc-auto-panel .rc-row{align-items:end}
+ #marmoset-st-mock #rc-auto-table :is(td,th){padding:6px 7px}
+}

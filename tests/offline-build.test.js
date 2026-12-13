@@ -33,6 +33,14 @@ test('offline build bundles local dependencies, licenses, workers and no workspa
     assert.equal(crypto.createHash('sha256').update(data).digest('hex'), record.sha256);
   }
   const summaryPath = 'app/comparison/data/layer-analysis/';
+  require('node:vm').runInNewContext(entries.get('app/comparison/extra-manifest.js').toString(), stScope);
+  const extra = Object.values(stScope.window.MSI_ST_EXTRA);
+  assert.equal(extra.length, 6);
+  for (const ref of extra) {
+    const bytes = entries.get(summaryPath + ref.file);
+    assert.equal(bytes.length, ref.bytes);
+    assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), ref.sha256);
+  }
   const manifestPaths = names.filter(name => /^app\/comparison\/data\/layer-analysis\/t\d+\.json$/.test(name));
   assert.ok(manifestPaths.includes(summaryPath + 't503.json'));
   for (const name of manifestPaths) {

@@ -1,0 +1,266 @@
+"""Build only the six approved MCCSTA sections. No MSI data is read.
+
+Python 3.11+ (standard library for packing, see the two extraction scripts
+for their dependencies). Run from the repository root with public sources:
+
+    python scripts/pack-st-six.py --api-dir /tmp/six --download-only
+    python scripts/verify-st-cortex.py --api-dir /tmp/six --cache-dir /tmp/cortex \
+        --h5ad-dir /tmp/h5ad --output /tmp/six --download
+    python scripts/extract-st-deep.py --deep MCCSTA_T462_integrated_package.zip \
+        --rds obj_Thalamus.rds --out-dir /tmp/six
+    python scripts/pack-st-six.py --cortex MCCSTA_full_audit_and_extracted_data_20261117.zip \
+        --deep MCCSTA_T462_integrated_package.zip --api-dir /tmp/six
+
+The six viewer response hashes identify display panels, not raw expression
+files. Only the four independently verified source panels carry rawCounts.
+Bin IDs use section_x_y (derived for cortex, audited for subcortex).
+"""
+import argparse
+import csv
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+from urllib.request import Request, urlopen
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+API = 'https://db.genomics.cn/stomics/api/explore/api/data'
+# Number of bins per source in packing order. Do not infer new enrollments
+# from the larger atlas or from neighboring section numbers.
+BINS = {
+    'T506': (6844, 0, 0), 'T511': (6257, 0, 0),
+    'T474': (7992, 637, 447), 'T460': (8218, 2246, 603),
+    'T454': (8165, 1121, 1840), 'T451': (8056, 586, 1266),
+}
+# Canonicalized JSON from the public viewer. A revision requires re-audit.
+VIEWER_SHA256 = {
+    'T506': '2492353d87bf1debd186a02018e65d9257a5d4c1884fcc71e3d7494f3134aea1',
+    'T511': 'c23037611c86624264b5baf337518314137e70d3b636553722c935633dc86715',
+    'T474': 'dc3def7a1da946bc951134ae78151134bf4714481ad8938fd47c1436e51146af',
+    'T460': '275bf09a635966c40512719edf2924bc72f6b00ec85c89a57daae05bdcad8a59',
+    'T454': '7c573842978036feac2e7fd3e94dc21a806135c81688b1da39943f757e29afe1',
+    'T451': '984f5061d23d8f003af3446984fddd19a2a2629c2574db73100ec1fc709fed35',
+}
+# Hashes cover canonical JSON exports including ordered bin IDs and QC.
+# The cortical files additionally describe the extent of H5AD verification.
+PANEL_SHA256 = {
+    ('T506', 'Cortex'): 'bdd35f28fa668d95b537c27a7c7e2f2dd6717b8f784c9e9cc11b9f6703f3fa31',
+    ('T511', 'Cortex'): 'c46ab6a209da84bc93cb728524070585f174771ceeb74d21eb717a6c2f4e3962',
+    ('T451', 'Thalamus'): 'c644e577b0b52d002f42597ff7aef3ea0944938ae699dea003b375560f42cab9',
+    ('T454', 'Thalamus'): '7cd8872bf1006dfbe24b2ae2e4b66ffca4d670c0763884604e5039a174ae53fc',
+}
+SOURCES = {
+    'Cortex': ('皮質', 'observations/MCCSTA_Bin200_all_sections_observations.csv.gz',
+               '1798b1897b5e311dcbf12982fa1bae16fc764dde15b5d65626b71e75e1933f19'),
+    'Thalamus': ('視床', 'MCCSTA_T462_integrated/all_subcortical_metadata/Thalamus_metadata.tsv.gz',
+                 'e6fd876b879d79dc90129eb821d446599788b29c5f5f67044348f70db4987d45'),
+    'Striatum': ('線条体', 'MCCSTA_T462_integrated/all_subcortical_metadata/Striatum_metadata.tsv.gz',
+                 '390d8710ff4d949ee9f625a04a8357b56d3937dd1fce089c872e60320c803f01'),
+}
+# Initial genes first, followed by the ROI presets and supplemental markers.
+GENES = """HTR1A HTR2A DRD1 DRD2 ADRA1A ADRB2 SLC17A7 GAD1 GAD2 CHRM1 CHRNA4 SST VIP NPY PVALB
+GRIA1 GRIN1 GABRA1 TH TPH2 HTR1B HTR1D HTR1E HTR1F HTR2B HTR2C HTR3A HTR3B HTR3C HTR3E HTR4 HTR5A
+HTR6 HTR7 DDC SLC6A4 SLC18A2 MAOA MAOB RORB CUX1 CUX2 SATB2 BCL11B TLE4 FOXP2 RELN LAMP5 SLC17A6
+CAMK2A SNAP25 RBFOX3 SYT1 SLC32A1 TBR1 SYT6 CRYM FEZF2 FOXP1 MBP PLP1 MOG MOBP MAG OLIG1 OLIG2
+SOX10 CNP PDGFRA CSPG4 AQP4 ALDH1L1 GFAP SLC1A3 AIF1 P2RY12 CX3CR1 CLDN5 PECAM1 KDR CCN2 CPLX3
+DRD3 DRD4 DRD5 ADRA1B ADRA1D ADRA2A ADRA2B ADRA2C ADRB1 ADRB3 TPH1 DBH COMT SLC6A2 SLC6A3""".split()
+
+
+def encode(obj, *, sort_keys=False):
+    return json.dumps(obj, ensure_ascii=False, allow_nan=False, sort_keys=sort_keys,
+                      separators=(',', ':')).encode()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_audits(cortex, deep):
+    result = {sid: {s: [] for s in SOURCES} for sid in BINS}
+    for source, (_, path, digest) in SOURCES.items():
+        cortical = source == 'Cortex'
+        with ZipFile(cortex if cortical else deep) as archive:
+            blob = archive.read(path)
+        if sha(blob) != digest:
+            raise ValueError(f'{source}: unexpected audit revision')
+        with gzip.open(io.BytesIO(blob), 'rt', encoding='utf-8-sig') as stream:
+            for row in csv.DictReader(stream, delimiter=',' if cortical else '\t'):
+                sid = row['sample' if cortical else 'orig.ident']
+                if sid not in result:
+                    continue
+                x = int(float(row['x']))
+                y = int(float(row['y']))
+                total = int(float(row['nCounts_RNA' if cortical else 'nCount_RNA']))
+                features = int(row['nFeature_RNA'])
+                if cortical:
+                    if row['orientation'] != 'coronal':
+                        raise ValueError(f'{sid}: incorrect plane')
+                elif row['bin_id'] != f'{sid}_{x}_{y}':
+                    raise ValueError(f'{sid}: subcortical bin ID mismatch')
+                if not 0 < features <= total:
+                    raise ValueError(f'{sid}: invalid library information')
+                layer = row['annotation'] if cortical else 'None'
+                result[sid][source].append((x, y, row['region'], layer, total, features))
+    return result
+
+
+def download(sid, directory):
+    query = dict(id='MBCSTA_' + sid, embedding=[dict(name='spatial')],
+                 values=dict(measures=GENES + ['obs/nCounts_RNA', 'obs/nFeature_RNA'],
+                             dimensions=['region', 'annotation']))
+    req = Request(API, data=encode(query), headers={'Content-Type': 'application/json'})
+    with urlopen(req, timeout=120) as response:
+        body = response.read()
+    if sha(encode(json.loads(body), sort_keys=True)) != VIEWER_SHA256[sid]:
+        raise ValueError(f'{sid}: unexpected viewer revision')
+    (directory / (sid + '-data.json')).write_bytes(body)
+    if (sid, 'Cortex') in PANEL_SHA256:
+        with urlopen(API.rsplit('/', 1)[0] + '/schema?id=MBCSTA_' + sid, timeout=120) as response:
+            (directory / (sid + '-schema.json')).write_bytes(response.read())
+
+
+def labels(column):
+    names = column['categories']
+    for i in column['values']:
+        if type(i) is not int or not 0 <= i < len(names):
+            raise ValueError('Invalid viewer annotation')
+        yield names[i]
+
+
+def read_viewer(sid, data, cortex, n):
+    coords = data['embeddings'][0]['coordinates']
+    values = data['values']
+    rows = zip(coords['spatial_1'], coords['spatial_2'], labels(values['region']),
+               labels(values['annotation']), values['nCounts_RNA'], values['nFeature_RNA'],
+               strict=True)
+    if list(rows) != cortex:
+        raise ValueError(f'{sid}: viewer rows do not match the audited cortical bins')
+    genes = {}
+    for gene in GENES:
+        sparse = values[gene]
+        # A measured cortical zero is not a missing subcortical measurement.
+        vector = [0] * len(cortex) + [None] * (n - len(cortex))
+        seen = set()
+        for i, value in zip(sparse['indices'], sparse['values'], strict=True):
+            if type(i) is not int or not 0 <= i < len(cortex) or i in seen:
+                raise ValueError(f'{sid} {gene}: invalid bin index')
+            if type(value) not in (int, float) or not 0 <= value <= cortex[i][4] or int(value) != value:
+                raise ValueError(f'{sid} {gene}: invalid display value')
+            seen.add(i)
+            vector[i] = int(value)
+        genes[gene] = vector
+    return genes
+
+
+def categorical(values):
+    names = list(dict.fromkeys(values))
+    codes = {name: i for i, name in enumerate(names)}
+    return dict(categories=names, values=[codes[value] for value in values])
+
+
+def attach_panel(source, sid, bins, display, directory):
+    """Keep source-local verified integers separate from spatial display values."""
+    name = source['id']
+    expected = PANEL_SHA256.get((sid, name))
+    if not expected:
+        return
+    panel = json.loads((directory / f'{sid}-{name}.json').read_bytes())
+    if sha(encode(panel, sort_keys=True)) != expected:
+        raise ValueError(f'{sid} {name}: unexpected panel revision')
+    if (panel['section'] != sid or panel['id'] != name
+            or panel['binIds'] != source['binIds'] or panel['nCounts'] != source['nCounts']
+            or panel['nFeatures'] != [b[5] for b in bins] or set(panel['genes']) != set(GENES)):
+        raise ValueError(f'{sid} {name}: mismatched panel bins, QC or genes')
+    counts = {gene: panel['genes'][gene] for gene in GENES}
+    for row, column in zip(bins, zip(*counts.values(), strict=True), strict=True):
+        if any(type(v) is not int or v < 0 for v in column):
+            raise ValueError(f'{sid} {name}: expected non-negative integer RNA counts')
+        if sum(column) > row[4] or sum(v > 0 for v in column) > row[5]:
+            raise ValueError(f'{sid} {name}: gene panel exceeds library totals')
+    if name == 'Cortex':
+        if any(counts[g] != display[g][:len(bins)] for g in GENES):
+            raise ValueError(f'{sid}: cortical display and verified RNA counts differ')
+        for key in ('h5adUrl', 'sampleBins', 'nGenes', 'matrixSha256', 'h5adSampleSha256'):
+            source[key] = panel[key]
+        verified = ('Viewer全遺伝子の総カウント・検出数を全binでH5ADと照合。'
+                    f'Xの全遺伝子値は先頭{panel["sampleBins"]}/{len(bins)} binで照合。')
+    else:
+        verified = 'RDSのRNA countsを抽出。対象視床の全binでID・総カウント・検出数を照合。'
+    source.update(rawCounts=counts, rawGenes=list(counts), sha256=expected,
+                  sha256Scope='検証済みパネルJSON（キー順で正規化、bin ID・QCを含む）',
+                  url=panel['sourceUrl'], verifiedBy=verified)
+
+
+def pack(sid, by_source, response, directory):
+    if tuple(len(by_source[s]) for s in SOURCES) != BINS[sid]:
+        raise ValueError(f'{sid}: source bin counts changed')
+    sources, rows = [], []
+    for source, (label, _, digest) in SOURCES.items():
+        bins = by_source[source]
+        if not bins:
+            continue
+        counts = [row[4] for row in bins]
+        sources.append(dict(id=source, label=label, offset=len(rows), n=len(bins),
+                            binIds=[f'{sid}_{row[0]}_{row[1]}' for row in bins],
+                            nCounts=counts, totalCounts=sum(counts), metadataSha256=digest))
+        rows.extend(bins)
+    n = len(rows)
+    if len({row[:2] for row in rows}) != n:
+        raise ValueError(f'{sid}: unresolved duplicate coordinates across sources')
+    data = json.loads(response)
+    genes = read_viewer(sid, data, by_source['Cortex'], n)
+    if sha(encode(data, sort_keys=True)) != VIEWER_SHA256[sid]:
+        raise ValueError(f'{sid}: unexpected viewer revision')
+    for source in sources:
+        attach_panel(source, sid, by_source[source['id']], genes, directory)
+    return dict(id=sid, n=n, x=[r[0] for r in rows], y=[r[1] for r in rows],
+                region=categorical([r[2] for r in rows]), layer=categorical([r[3] for r in rows]),
+                sources=sources, genes=genes,
+                provenance=dict(dataset='MBCSTA_' + sid, url=API,
+                                paper='https://doi.org/10.1126/science.aea2673',
+                                viewerCanonicalSha256=VIEWER_SHA256[sid],
+                                binIds='section_x_y (derived in cortex, audited in subcortex)',
+                                expression='genes: cortex viewer display only. ROI: source.rawCounts only.',
+                                verification='Audited bin coordinates, annotations, total RNA and feature counts'))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cortex', type=Path)
+    parser.add_argument('--deep', type=Path)
+    parser.add_argument('--api-dir', required=True, type=Path)
+    parser.add_argument('--download-only', action='store_true')
+    parser.add_argument('--output', type=Path, default=ROOT / 'comparison')
+    args = parser.parse_args()
+    if args.download_only:
+        args.api_dir.mkdir(parents=True, exist_ok=True)
+        for sid in BINS:
+            download(sid, args.api_dir)
+        return
+    if not args.cortex or not args.deep:
+        parser.error('provide --cortex and --deep archives when packing')
+    metadata = read_audits(args.cortex, args.deep)
+    manifest, assets = {}, {}
+    for sid in BINS:
+        path = args.api_dir / (sid + '-data.json')
+        packed = pack(sid, metadata[sid], path.read_bytes(), args.api_dir)
+        # Normalize gzip OS byte across Python versions and operating systems.
+        blob = bytearray(gzip.compress(encode(packed), compresslevel=6, mtime=0))
+        blob[9] = 255
+        filename = 'extra-' + sid.lower() + '.json.gz'
+        assets[filename] = blob
+        manifest[sid] = dict(file=filename, bytes=len(blob), sha256=sha(blob),
+                             n=packed['n'], genes=list(packed['genes']))
+        print(sid, packed['n'], 'bins,', len(packed['genes']), 'display genes,', len(blob), 'bytes')
+    # All six must validate before changing any packaged files.
+    out = args.output / 'data/layer-analysis'
+    out.mkdir(parents=True, exist_ok=True)
+    for filename, blob in assets.items():
+        (out / filename).write_bytes(blob)
+    (args.output / 'extra-manifest.js').write_bytes(b'window.MSI_ST_EXTRA = ' + encode(manifest) + b';\n')
+
+
+if __name__ == '__main__':
+    main()

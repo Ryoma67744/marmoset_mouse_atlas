@@ -9,9 +9,9 @@ const context = { URL, URLSearchParams }; context.window = context;
 vm.runInNewContext(fs.readFileSync(path.join(root, 'lib/msi-st-pairs.js'), 'utf8'), context);
 const registry = context.MsiStPairs;
 
-test('all six project IDs resolve consistently from both app entry points, including Pages subpaths', () => {
-  assert.equal(registry.pairs.length, 6);
-  assert.equal(new Set(registry.pairs.map(p => p.projectId)).size, 6);
+test('all twelve project IDs resolve consistently from both app entry points, including Pages subpaths', () => {
+  assert.equal(registry.pairs.length, 12);
+  assert.equal(new Set(registry.pairs.map(p => p.projectId)).size, 12);
   for (const pair of registry.pairs) for (const from of ['viewer', 'stack3d']) {
     const project = { id: pair.projectId, displayName: pair.section };
     const url = new URL(registry.comparisonUrl(project, { from,
@@ -62,6 +62,11 @@ test('navigation registry matches the MSI project metadata and public ST payload
   for (const pair of registry.pairs) {
     assert.equal(meta[pair.st].section, pair.section);
     assert.equal(new URL(meta[pair.st].app_url).searchParams.get('project'), pair.projectId);
+    if (pair.autoAreas) {
+      assert.equal(meta[pair.st].adoption, 'anatomical_reference');
+      assert.ok(!data.sections.some(s => s.id === pair.st), 'additional data must be lazy');
+      continue;
+    }
     assert.ok(data.catalogs[pair.st].length > 20000);
     assert.ok(data.sections.find(section => section.id === pair.st));
   }
