@@ -1,5 +1,5 @@
-/* Native fluorescence stack, orthographic projection. Every rendered value
- * belongs to one measured block on its original section. No reslicing. */
+/* Orthographic fluorescence stack. Image planes and measured block points
+ * share source coordinates. No interpolation between sections. */
 (function (g) {
   'use strict';
   const RAD = Math.PI / 180, BG = '#0a1421';
@@ -19,31 +19,71 @@
   // Normalized intensity sets each output RGB component independently.
   // Factoring out the strongest channel as alpha keeps weak pixels translucent
   // without multiplying the intensity twice on a black background.
-  function transfer(channels) {
-    return ['R', 'G', 'B'].map(key => {
+  const colors = ['R', 'G', 'B'];
+  function transfer(channels, preview = false) {
+    return colors.map(key => {
       const ch = channels?.[key];
-      return ch?.enabled ? 255 / clamp(number(ch.high, 255), 1, 255) : 0;
+      return {
+        high: ch?.enabled ? clamp(number(ch.high, 255), 1, 255) : 0,
+        opacity: preview || !ch?.enabled ? 1 : clamp(number(ch.opacity, 1), 0, 1)
+      };
     });
   }
-  function level(v, scale) {
-    return Number.isFinite(v) && v > 0 ? Math.min(255, v * scale) : 0;
+  function level(v, ch) {
+    return ch.high && Number.isFinite(v) && v > 0 ? Math.min(1, v / ch.high) * 255 * ch.opacity : 0;
   }
-  function texture(doc, s, ramp) {
-    const surface = doc.createElement('canvas');
-    surface.width = s.w; surface.height = s.h;
-    const context = surface.getContext('2d'), image = context.createImageData(s.w, s.h), pixels = image.data;
-    const { R, G, B } = s.values;
-    for (let i = 0; i < s.w * s.h; i++) {
-      const r = level(R[i], ramp[0]), green = level(G[i], ramp[1]), b = level(B[i], ramp[2]);
-      const a = Math.max(r, green, b);
-      if (!a) continue;
-      const k = i * 4;
-      pixels[k] = r * 255 / a; pixels[k+1] = green * 255 / a; pixels[k+2] = b * 255 / a;
-      // A positive fractional mean must survive conversion to the 8-bit alpha channel.
-      pixels[k+3] = Math.max(1, a);
+  function encode(pixels, k, r, green, b) {
+    const alpha = Math.max(r, green, b);
+    const gain = alpha ? 255 / alpha : 0;
+    pixels[k] = r * gain; pixels[k+1] = green * gain; pixels[k+2] = b * gain;
+    // A positive fractional mean must survive conversion to 8-bit alpha.
+    pixels[k+3] = alpha ? Math.max(1, alpha) : 0;
+  }
+  function texture(doc, s, ramp, source, { asPoints, previewRGB, recordedChannel } = {}) {
+    const frames = source?.frames;
+    const width = frames ? source.width ?? source.source.width : s.w;
+    const height = frames ? source.height ?? source.source.height : s.h;
+    const [R, G, B] = colors.map(key => frames ? frames[key].values : s.values[key]);
+    // Point sprites use only block means and never allocate an image surface.
+    if (asPoints) {
+      const pixels = new Uint8ClampedArray(width * height * 4);
+      for (let i = 0; i < width * height; i++)
+        encode(pixels, i * 4, level(R[i], ramp[0]), level(G[i], ramp[1]), level(B[i], ramp[2]));
+      return { pixels };
     }
-    context.putImageData(image, 0, 0);
-    return { surface, pixels };
+    const surface = doc.createElement('canvas');
+    surface.width = width; surface.height = height;
+    const context = surface.getContext('2d');
+    // Limit scratch RGBA storage to 4 MiB even for a large native frame.
+    const rows = Math.min(height, Math.max(1, Math.floor(1048576 / width)));
+    const image = context.createImageData(width, rows), pixels = image.data;
+    const [red, green, blue] = ramp.map(ch => Float64Array.from({ length: 256 }, (_, v) => level(v, ch)));
+    // At full range on a single stain, use its own recorded components.
+    // Missing components in an overview represent all-zero planes.
+    const recorded = frames?.[recordedChannel], rgb = recorded?.rgb;
+    const components = recorded?.other && colors.map(k =>
+      k === recordedChannel ? recorded.values : recorded.other[k]);
+    for (let y = 0; y < height; y += rows) {
+      const end = width * Math.min(y + rows, height);
+      for (let i = y * width, k = 0; i < end; i++, k += 4) {
+        if (previewRGB) {
+          pixels[k] = previewRGB[i*3]; pixels[k+1] = previewRGB[i*3+1]; pixels[k+2] = previewRGB[i*3+2]; pixels[k+3] = 255;
+        } else if (rgb) {
+          encode(pixels, k, rgb[i*3], rgb[i*3+1], rgb[i*3+2]);
+        } else if (components) {
+          encode(pixels, k, components[0]?.[i] ?? 0, components[1]?.[i] ?? 0, components[2]?.[i] ?? 0);
+        } else if (frames) {
+          encode(pixels, k, red[R[i]], green[G[i]], blue[B[i]]);
+        } else {
+          encode(pixels, k, level(R[i], ramp[0]), level(G[i], ramp[1]), level(B[i], ramp[2]));
+        }
+      }
+      context.putImageData(image, 0, y);
+    }
+    return { surface, source };
+  }
+  function releaseTexture(tile) {
+    if (tile?.surface) tile.surface.width = tile.surface.height = 0;
   }
 
   // Z increases into the scene from the front. Positive pose angles are
@@ -77,16 +117,21 @@
     }
     return scale;
   }
-  function plane(ctx, { slice: s, m }, tile, opacity, marker) {
+  function plane(ctx, { slice: s, m }, tile, opacity, marker, quality = 'medium') {
     ctx.save();
     ctx.transform(m.a, m.b, m.c, m.d, m.x, m.y);
     if (tile) {
       ctx.globalAlpha = opacity;
-      // The last block can be smaller. Clip that block instead of stretching
-      // all of the cells to fit, and never interpolate between measurements.
       ctx.beginPath(); ctx.rect(0, 0, s.width, s.height); ctx.clip();
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(tile.surface, 0, 0, s.w * s.step, s.h * s.step);
+      if (tile.source) {
+        ctx.imageSmoothingEnabled = quality !== null;
+        if (quality) ctx.imageSmoothingQuality = quality;
+        ctx.drawImage(tile.surface, 0, 0, s.width, s.height);
+      } else {
+        // Legacy block planes may have a partial last block.
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(tile.surface, 0, 0, s.w * s.step, s.h * s.step);
+      }
     }
     if (marker) {
       ctx.globalAlpha = 0.75;
@@ -153,15 +198,34 @@
     }
   }
 
-  function paintPreview(canvas, slice, settings = {}) {
+  const previews = new WeakMap();
+  function releasePreview(canvas) {
+    releaseTexture(previews.get(canvas)?.tile);
+    previews.delete(canvas);
+  }
+  function paintPreview(canvas, slice, settings = {}, { zoom = 1, panX = 0, panY = 0 } = {}) {
     const ctx = canvas.getContext('2d'), { w, h, dpr } = viewport(canvas);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = BG; ctx.fillRect(0, 0, w, h);
-    if (!allowed(slice)) return { pixel: () => null };
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+    if (!allowed(slice)) { releasePreview(canvas); return { pixel: () => null }; }
     const m = transform(slice, settings.poses?.[slice.n], basis(0, 0), 0), item = { m, slice };
-    frame([item], w, h, 1, 0, 0, 2);
-    const tile = texture(canvas.ownerDocument, slice, transfer(settings.channels));
-    plane(ctx, item, tile, 1, false);
-    tile.surface.width = tile.surface.height = 0;
+    const scale = frame([item], w, h, zoom, panX, panY, 2);
+    const source = slice.native || slice.overview;
+    const ramp = transfer(settings.channels, true), key = JSON.stringify(ramp);
+    const active = colors.filter(k => settings.channels?.[k]?.enabled);
+    // A lone channel at full range can show the exact recorded color,
+    // including components outside the nominal stain component.
+    const rgb = active.length === 1 && settings.channels[active[0]].high === 255
+      ? slice.native?.frames[active[0]].rgb : null;
+    let cached = previews.get(canvas);
+    if (!cached || cached.slice !== slice || cached.tile.source !== source || cached.key !== key || cached.rgb !== rgb) {
+      releasePreview(canvas);
+      const tile = texture(canvas.ownerDocument, slice, ramp, source, { previewRGB: rgb });
+      cached = { tile, slice, key, rgb };
+      previews.set(canvas, cached);
+    }
+    // Smooth minification only. At 1:1 and beyond, retain each native pixel.
+    const nativeScale = source && source === slice.native && scale * dpr >= 1 - 1e-9;
+    plane(ctx, item, cached.tile, 1, false, nativeScale ? null : 'high');
     return { pixel(u, v) {
       const dx = u - m.x, dy = v - m.y, det = m.a * m.d - m.b * m.c;
       const x = Math.floor((m.d * dx - m.c * dy) / det), y = Math.floor((m.a * dy - m.b * dx) / det);
@@ -173,17 +237,30 @@
   function create(canvas) {
     const ctx = canvas.getContext('2d'), doc = canvas.ownerDocument, win = doc.defaultView;
     let slices = [], settings = {}, yaw, pitch, zoom, panX, panY, pointer, pending = null, disposed = false;
-    let ramp, rampKey, buffer;
+    let ramp, rampKey, buffer, detail, recordedChannel, planeOpacity;
     const cache = new Map(), oldStyle = { touchAction: canvas.style.touchAction, cursor: canvas.style.cursor };
     const tabIndex = canvas.tabIndex;
     canvas.tabIndex = 0; canvas.style.touchAction = 'none'; canvas.style.cursor = 'grab';
     function drop(slice) {
-      const tile = cache.get(slice);
-      if (tile) { tile.surface.width = tile.surface.height = 0; cache.delete(slice); }
+      releaseTexture(cache.get(slice)); cache.delete(slice);
     }
-    function cached(s) {
-      if (!cache.has(s)) cache.set(s, texture(doc, s, ramp));
+    function cached(s, asPoints = false) {
+      const source = asPoints ? undefined : s.overview || s.native;
+      if (cache.has(s) && cache.get(s).source !== source) drop(s);
+      if (!cache.has(s)) cache.set(s, texture(doc, s, ramp, source, { asPoints, recordedChannel }));
       return cache.get(s);
+    }
+    function imagePlane(s) {
+      // Only the selected section may use an additional full-size texture.
+      // The overview remains cached for inexpensive pointer movement.
+      if (s.n === settings.selectedN && s.native && s.overview && !pointer) {
+        if (detail?.source !== s.native) {
+          releaseTexture(detail);
+          detail = texture(doc, s, ramp, s.native, { recordedChannel });
+        }
+        return detail;
+      }
+      return cached(s);
     }
     function draw() {
       if (disposed) return;
@@ -203,10 +280,11 @@
         for (let i = 0; i < rgba.length; i += 4) {
           rgba[i] = 10; rgba[i+1] = 20; rgba[i+2] = 33; rgba[i+3] = 255;
         }
-        for (const item of planes) points(buffer, item, cached(item.slice), opacity, dpr, scale);
+        for (const item of planes) points(buffer, item, cached(item.slice, true), opacity, dpr, scale);
         ctx.putImageData(buffer, 0, 0);
       } else {
-        for (const item of planes) plane(ctx, item, cached(item.slice), opacity, false);
+        for (const item of planes) plane(ctx, item, imagePlane(item.slice),
+          opacity * planeOpacity, false, pointer ? 'low' : 'medium');
       }
       const selected = planes.find(p => p.slice.n === settings.selectedN);
       if (selected) plane(ctx, selected, null, 1, true);
@@ -220,8 +298,18 @@
       settings = options || {};
       slices = items.filter(allowed).sort((a, b) => a.n - b.n);
       ramp = transfer(settings.channels);
-      const key = JSON.stringify(ramp);
+      // For one stain its opacity is a common multiplier for the whole
+      // plane. Use globalAlpha so the slider can reuse full-size textures.
+      const active = ramp.filter(ch => ch.high);
+      const single = settings.mode !== 'points' && active.length === 1 ? active[0] : null;
+      recordedChannel = single?.high === 255 ? colors[ramp.indexOf(single)] : null;
+      planeOpacity = single?.opacity ?? 1;
+      if (single) single.opacity = 1;
+      const key = JSON.stringify([settings.mode === 'points', ramp]);
       for (const slice of cache.keys()) if (key !== rampKey || !slices.includes(slice)) drop(slice);
+      if (detail && (key !== rampKey || !slices.some(s => s.n === settings.selectedN && s.native === detail.source))) {
+        releaseTexture(detail); detail = null;
+      }
       rampKey = key;
       if (!slices.length || settings.mode !== 'points') buffer = null;
       schedule();
@@ -243,7 +331,7 @@
       schedule();
     }
     function release(event) {
-      if (pointer && pointer.id === event.pointerId) { pointer = null; canvas.style.cursor = 'grab'; }
+      if (pointer && pointer.id === event.pointerId) { pointer = null; canvas.style.cursor = 'grab'; schedule(); }
     }
     const handlers = {
       contextmenu(e) { e.preventDefault(); },
@@ -300,6 +388,7 @@
         for (const [type, handler] of Object.entries(handlers)) canvas.removeEventListener(type, handler);
         if (pointer && canvas.hasPointerCapture(pointer.id)) canvas.releasePointerCapture(pointer.id);
         for (const slice of cache.keys()) drop(slice);
+        releaseTexture(detail); detail = null;
         slices = []; settings = {}; pointer = buffer = null;
         Object.assign(canvas.style, oldStyle); canvas.tabIndex = tabIndex;
         canvas.width = canvas.height = 1;
@@ -307,5 +396,5 @@
     };
   }
 
-  g.ImmunoRenderer = Object.freeze({ create, paintPreview });
+  g.ImmunoRenderer = Object.freeze({ create, paintPreview, releasePreview });
 })(typeof window === 'undefined' ? globalThis : window);

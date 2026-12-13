@@ -6,14 +6,19 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
-function api() {
+function api(decode = raw => ({ width: 2, height: 1, values: new Uint8Array(raw) }), requests) {
   // Use the real stack metadata and native file binding. TIFF codec tests live separately.
-  const ctx = { crypto: webcrypto, SectionDisplay: {}, ImmunoQuant: {
-    decode(raw) { return { width: 2, height: 1, values: new Uint8Array(raw) }; }
-  } };
+  const ctx = { crypto: webcrypto, AbortController, SectionDisplay: {}, ImmunoQuant: { decode } };
   ctx.window = ctx;
   for (const file of ['stack3d', 'immuno-native', 'immuno-stack']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/' + file + '.js'), 'utf8'), ctx);
+  }
+  if (requests) {
+    const native = ctx.ImmunoNative;
+    ctx.ImmunoNative = { ...native, load(...args) {
+      requests.push([args[0].id, !!args[3]?.rgb]);
+      return native.load(...args);
+    } };
   }
   return ctx.ImmunoStack;
 }
@@ -239,4 +244,163 @@ test('abort during temporary retrieval prevents any pixel read or subsequent req
   }), { name: 'AbortError' });
   assert.equal(requests, 1);
   assert.equal(reads, 0);
+});
+
+test('TIFF display reduces native frames by exact area, retains weak pixels and never changes block means', async () => {
+  const width = 2049, height = 3;
+  const { load, candidates } = api((raw, key) => {
+    const values = new Uint8Array(width * height);
+    if (key === 'G') values[0] = 1;
+    if (key === 'R') {
+      values[2] = 255; // crosses the first two destination pixels
+      for (let y = 1; y <= height; y++) values[y * width - 1] = 255;
+    }
+    if (key === 'B') values.fill(201);
+    return { width, height, values };
+  });
+  const list = candidates([section(8)]);
+  const normal = await load(list, { read, analyze() { throw Error('not requested'); } });
+  assert.equal(normal.native, undefined);
+  assert.equal(normal.slices[0].overview, undefined);
+  const result = await load(list, { read, tiff:true, analyze:data => data.frames.G.values[0] });
+  const [s] = result.slices;
+  assert.equal(s.analysis, 1);
+  assert.deepEqual(s.values, normal.slices[0].values);
+  const { width:w, height:h, frames } = s.overview;
+  assert.deepEqual([w,h], [1024,1]);
+  assert.deepEqual([frames.G.width,frames.G.height,frames.G.values.length], [w,h,w*h]);
+  assert.deepEqual(Array.from(frames.G.values.slice(0,3)), [1,0,0]);
+  assert.deepEqual(Array.from(frames.R.values.slice(0,3)), [1,42,0]);
+  assert.equal(frames.R.values.at(-1), 127);
+  assert.ok(frames.B.values.every(v => v === 201));
+  assert.equal((await result.native(s)).frames.R.values[2], 255);
+});
+
+test('RGB overviews keep secondary components on every slice without changing analytical values', async () => {
+  const { load, candidates } = api((raw, key, { rgb } = {}) => {
+    const width = 2049, height = 3, values = new Uint8Array(width * height);
+    const frame = { width, height, values };
+    if (rgb) {
+      frame.rgb = new Uint8Array(3 * values.length);
+      if (key === 'B') {
+        frame.rgb[3 * 2] = 255;
+        frame.rgb[3 * (values.length - 1) + 1] = 255;
+      }
+      if (key === 'R') frame.rgb[2] = 1;
+    }
+    return frame;
+  });
+  const result = await load(candidates([section(7),section(8)]), { read, tiff:true, preferredN:8 });
+  assert.equal(result.slices.length, 2);
+  for (const s of result.slices) {
+    const { G, R, B } = s.overview.frames;
+    assert.equal(G.other, undefined);
+    assert.equal(R.other.G, undefined);
+    assert.equal(R.other.B[0], 1);
+    assert.deepEqual(Array.from(B.other.R.slice(0,3)), [1,42,0]);
+    assert.equal(B.other.G.at(-1), 42);
+    assert.ok(B.values.every(v => v === 0) && s.values.B.every(v => v === 0));
+    assert.equal(B.rgb, undefined);
+  }
+});
+
+test('overview allocation caps 33 RGB triplets at 24 Mi pixels', async () => {
+  const { load, candidates } = api(() => ({ width:1, height:1500, values:new Uint8Array(1500) }));
+  const list = candidates(Array.from({length:33}, (_,i) => section(50+i)));
+  const { slices } = await load(list, { read, tiff:true });
+  assert.equal(slices.length, 33);
+  for (const {overview} of slices) {
+    assert.equal(overview.width, 1);
+    assert.equal(overview.height, Math.floor(Math.sqrt(24 * 1024 * 1024 / 33)));
+  }
+});
+
+test('every TIFF triplet requests RGB, but only the current selection and concurrent reads share a decode', async () => {
+  const requests = [], { load, candidates } = api(undefined, requests);
+  const list = candidates([section(7),section(8),section(26),section(27)]);
+  const result = await load(list, { read, tiff:true, preferredN:8 });
+  const [a,b] = result.slices;
+  assert.deepEqual(requests, [['id-7',true],['id-8',true]]);
+  const selected = await result.native(b);
+  assert.equal(selected, await result.native(b));
+  assert.notEqual(b.overview.frames.R.values, selected.frames.R.values);
+  const [x,y] = await Promise.all([result.native(a),result.native(a)]);
+  assert.equal(x, y);
+  assert.notEqual(await result.native(b), selected);
+  assert.deepEqual(requests.slice(2), [['id-7',true],['id-8',true]]);
+  await assert.rejects(result.native({...a,n:26}), /対象切片/);
+  result.release();
+  await assert.rejects(result.native(a), {name:'AbortError'});
+});
+
+test('native reread verifies cloud acquisition, digest and dimensions, and analysis sees the real project', async () => {
+  let changed = '', calls = 0;
+  const { load, masterCandidates } = api(raw => {
+    const transpose = changed === 'size';
+    return { width:transpose ? 1 : 2, height:transpose ? 2 : 1, values:new Uint8Array(raw) };
+  });
+  const list = masterCandidates([section(8), cloudStub(9)]);
+  const result = await load(list, { read, tiff:true, preferredN:27,
+    analyze: async (data, project) => project.images.IMMUNO_CH2.blobId,
+    async openTemporary(project, signal) {
+      calls++;
+      return { project:section(9, changed === 'name' ? 90 : 9),
+        storage:{ getBlob: id => read(changed === 'digest' ? '80:1' : id) } };
+    }
+  });
+  const [a,b] = result.slices;
+  assert.equal(b.analysis, '9:2');
+  await result.native(a);
+  assert.equal(calls, 1);
+  for (changed of ['name','digest','size']) await assert.rejects(result.native(b), /一致しません|変更されています/);
+  changed = '';
+  assert.equal((await result.native(b)).source.sha256, b.source.sha256);
+  assert.equal(calls, 5);
+});
+
+test('changing the TIFF selection or closing the stack discards pending remote reads', async () => {
+  const { load, masterCandidates } = api();
+  const control = new AbortController();
+  let waiting = false, unblock, pendingSignal;
+  const result = await load(masterCandidates([section(8),cloudStub(9),section(10)]), {
+    tiff:true, read, signal:control.signal,
+    async openTemporary(project, signal) {
+      if (waiting) {
+        pendingSignal = signal;
+        await new Promise(resolve => { unblock = resolve; });
+      }
+      return { project:section(9), storage:{ getBlob:read } };
+    }
+  });
+  waiting = true;
+  const [a,b,c] = result.slices;
+  const first = result.native(b);
+  await result.native(c);
+  assert.equal(pendingSignal.aborted, true);
+  unblock();
+  await assert.rejects(first, {name:'AbortError'});
+  const last = result.native(b);
+  control.abort();
+  assert.equal(pendingSignal.aborted, true);
+  unblock();
+  await assert.rejects(last, {name:'AbortError'});
+  await assert.rejects(result.native(a), {name:'AbortError'});
+});
+
+test('held, failed and duplicate TIFF sources never become selectable', async () => {
+  const { load, candidates } = api();
+  const list = candidates([section(7),section(8,7),section(9),section(10)]);
+  list.push({ project:section(26), n:26 });
+  const seen = [];
+  const result = await load(list, { tiff:true, read(id) {
+    seen.push(id);
+    return id === '9:1' ? null : read(id);
+  } });
+  assert.deepEqual(Array.from(result.slices,s => s.n), [10]);
+  assert.deepEqual(Array.from(result.errors,e => e.n).sort((a,b) => a-b), [7,8,9,26]);
+  const before = seen.length;
+  for (const item of list) await assert.rejects(result.native(item), /対象切片/);
+  await result.native(result.slices[0]);
+  assert.equal(seen.length, before);
+  assert.ok(!seen.some(id => id.startsWith('26:')));
 });

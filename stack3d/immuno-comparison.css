@@ -1,0 +1,13 @@
+#ifcompare { margin:auto; box-sizing:border-box; width:min(630px,94vw); max-width:94vw; max-height:90dvh; padding:20px; color-scheme:dark; color:#e6f0fb; background:#101c2c; border:1px solid #385068; border-radius:12px; font:13px/1.6 system-ui,sans-serif }
+#ifcompare::backdrop { background:#030913d9 }
+#ifcompare header,#ifcompare section { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+#ifcompare header { justify-content:space-between }
+#ifcompare h2 { margin:0; font-size:17px; font-weight:700 }
+#ifcompare h2 span { font-size:13px; color:#99e7cf }
+#ifcompare p { margin:8px 0; color:#bbccdf; font-size:12px }
+#ifcompare section { margin:14px 0; padding:14px; background:#0a1523; border:1px solid #2d4155; border-radius:8px }
+#ifcompare label { display:flex; align-items:center; gap:8px; max-width:100%; white-space:nowrap }
+#ifcompare button,#ifcompare select { min-width:0; padding:6px 10px; background:#1d2d40; border:1px solid #415a72; border-radius:6px; font:inherit; color:#e7eff9 }
+#ifcompare button { cursor:pointer }
+#ifcompare button:hover { background:#27415b }
+#ifcompare output { width:100%; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; color:#9adfca }
