@@ -472,7 +472,37 @@
     locals = await ProjectStorage.listProjects();
     return { projects, allProjects: locals, folders: await ProjectStorage.listFolders(), notices, unsynced };
   }
+  // IF planes are eligible independently of MSI analytes or valid MSI positions.
+  // Re-read the in-memory project records only on opening. Do not decode IF on MSI load.
+  function setImmunoEntry(projects) {
+    const entry = $('if3d-open');
+    if (!entry) return;
+    entry.hidden = true;
+    entry.onclick = null;
+    if (!projects?.length || activeSeries !== 'mouse_tissue_1set' || !global.ImmunoStack ||
+        !global.ImmunoDialog || !ImmunoStack.candidates(projects).length) return;
+    entry.hidden = false;
+    entry.disabled = false;
+    entry.onclick = async () => {
+      if (busy || saving || batchAlignmentUI?.saving || activeSeries !== 'mouse_tissue_1set') return;
+      const generation = loadGeneration;
+      entry.disabled = true;
+      try {
+        const latest = new Map((await ProjectStorage.listProjects()).map(p => [p.id,p]));
+        if (generation !== loadGeneration) return;
+        const members = projects.map(p => latest.get(p.id)).filter(Boolean);
+        const candidates = ImmunoStack.candidates(members);
+        if (!candidates.length) return notice('免染の原画像を確認できません。再読込してください。',true);
+        ImmunoDialog.open(candidates,Number(sections[selected]?.project?.atlas?.sectionNumber));
+      } catch (error) {
+        notice('免染3Dを開けません。' + error.message,true);
+      } finally {
+        if (generation === loadGeneration) entry.disabled = false;
+      }
+    };
+  }
   async function load() {
+    setImmunoEntry([]);
     analysisUI?.beginLoad();
     normalizationContext = { folders: [], projects: [] };
     normalizationPreparation = null; normalizedSectionsById.clear();
@@ -504,6 +534,7 @@
         renderer?.setSections([]); $('section-list').replaceChildren(); replacePreview($('section-preview'), null, '切片を選択してください');
         $('section-name').textContent = '—'; $('section-metadata').textContent = ''; $('section-status').textContent = '';
         emptyState(source.blocked || (source.projects.length ? '切片を読み込めませんでした' : 'この系列に表示する切片がありません'));
+        setImmunoEntry(source.projects);
         const issues = [...source.notices, ...loaded.errors.map(error => `${error.name}: ${error.message}`)];
         if (issues.length) notice(issues.join(' / '), true); return;
       }
@@ -531,6 +562,7 @@
       if (issues.length) notice(issues.join(' / '), true);
       if (!unsubscribe && ProjectStorage.subscribeChanges) unsubscribe = ProjectStorage.subscribeChanges(onSourceChange);
       await flushSourceChanges();
+      setImmunoEntry(source.projects);
       global.__stack3dReady = true;
 
     } catch (error) { analysisUI?.loadFailed(error.message); setBusy(false); emptyState('読み込みを完了できませんでした'); notice(error.message, true); }

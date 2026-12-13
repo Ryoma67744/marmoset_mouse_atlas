@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>3D Atlas — Marmoset / Mouse Atlas</title>
+  <link rel="stylesheet" href="immuno-dialog.css?v=2.58.0">
   <link rel="stylesheet" href="style.css?v=2.44.0">
   <link rel="stylesheet" href="analysis.css?v=2.52.0">
   <link rel="stylesheet" href="../lib/section-gallery.css?v=2.37.1">
@@ -20,6 +21,7 @@
       <div class="sidebar-heading"><div class="panel-heading"><span class="eyebrow">DISPLAY</span><h1>分子分布</h1></div><button id="controls-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="controls-body" aria-label="分子分布を最小化"><span class="sidebar-toggle-icon" aria-hidden="true">‹</span><span class="sidebar-toggle-text">最小化</span></button><span class="sidebar-rail-label" aria-hidden="true">分子分布</span></div>
       <div id="controls-body" class="sidebar-body">
       <div class="control-block series-control"><label for="series-select">表示する系列</label><select id="series-select" aria-describedby="series-note"><option value="legacy_marmoset">Marmoset / Coronal</option></select><p id="series-note" class="hint"></p></div>
+      <button type="button" id="if3d-open" aria-haspopup="dialog" hidden>免染 3D を開く</button>
       <fieldset id="channel-group" class="channel-group"><legend>表示する分子</legend>
         <label class="channel da"><input type="checkbox" name="channel" value="DA" checked><span class="swatch"></span><strong>DA</strong><small>Dopamine</small></label>
         <label class="channel ne"><input type="checkbox" name="channel" value="NE" checked><span class="swatch"></span><strong>NE</strong><small>Norepinephrine</small></label>
@@ -135,7 +137,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="../lib/excelio.js?v=2.42.0"></script>
-  <script src="../lib/version.js?v=2.57.0"></script>
+  <script src="../lib/version.js?v=2.58.0"></script>
   <script src="../lib/offline-config.js"></script>
   <script src="../lib/storage.js?v=2.57.0"></script>
   <script src="../lib/otsu.js"></script>
@@ -178,6 +180,13 @@
   <script src="analysis-worker-client.js"></script>
   <script src="analysis-resize.js"></script>
   <script src="analysis.js?v=2.53.0"></script>
-  <script src="app.js?v=2.53.0"></script>
+  <script src="../lib/immuno-quant.js?v=2.57.0"></script>
+  <script src="../lib/immuno-native.js?v=2.57.0"></script>
+  <script src="../lib/immuno-stack.js?v=2.58.0"></script>
+  <script src="../lib/immuno-pose.js?v=2.58.0"></script>
+  <script src="../lib/immuno-view.js?v=2.58.0"></script>
+  <script src="immuno-renderer.js?v=2.58.0"></script>
+  <script src="immuno-dialog.js?v=2.58.0"></script>
+  <script src="app.js?v=2.58.0"></script>
 </body>
 </html>
