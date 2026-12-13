@@ -39,11 +39,11 @@
     // A positive fractional mean must survive conversion to 8-bit alpha.
     pixels[k+3] = alpha ? Math.max(1, alpha) : 0;
   }
-  function texture(doc, s, ramp, source, { asPoints, previewRGB, recordedChannel } = {}) {
+  function texture(doc, s, ramp, source, { asPoints, previewRGB, recordedChannel, lookup } = {}) {
     const frames = source?.frames;
     const width = frames ? source.width ?? source.source.width : s.w;
     const height = frames ? source.height ?? source.source.height : s.h;
-    const [R, G, B] = colors.map(key => frames ? frames[key].values : s.values[key]);
+    const [R, G, B] = lookup ? [] : colors.map(key => frames ? frames[key].values : s.values[key]);
     // Point sprites use only block means and never allocate an image surface.
     if (asPoints) {
       const pixels = new Uint8ClampedArray(width * height * 4);
@@ -57,6 +57,15 @@
     // Limit scratch RGBA storage to 4 MiB even for a large native frame.
     const rows = Math.min(height, Math.max(1, Math.floor(1048576 / width)));
     const image = context.createImageData(width, rows), pixels = image.data;
+    if (lookup) {
+      // The overview is already bounded to 1024 × 1024. Copy whole RGBA
+      // entries without applying display contrast again or mixing stains.
+      const values = frames[lookup.channel].values;
+      const out = new Uint32Array(pixels.buffer);
+      for (let i = 0; i < out.length; i++) out[i] = lookup.rgba[values[i]];
+      context.putImageData(image, 0, 0);
+      return { surface, source };
+    }
     const [red, green, blue] = ramp.map(ch => Float64Array.from({ length: 256 }, (_, v) => level(v, ch)));
     // At full range on a single stain, use its own recorded components.
     // Missing components in an overview represent all-zero planes.
@@ -100,7 +109,7 @@
     const x = axis.a * dx + axis.c * dy + axis.zx * z, y = axis.b * dx + axis.d * dy + axis.zy * z;
     return { a, b, c, d, x: x - (a * s.width + c * s.height) / 2, y: y - (b * s.width + d * s.height) / 2 };
   }
-  function frame(planes, w, h, zoom, panX, panY, margin) {
+  function frame(planes, w, h, zoom, panX, panY, margin, origin) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const { slice, m } of planes) {
       for (const x of [0, slice.width]) for (const y of [0, slice.height]) {
@@ -110,12 +119,32 @@
     }
     const scale = zoom * Math.min(Math.max(1, w - 2 * margin) / Math.max(1, x1 - x0),
       Math.max(1, h - 2 * margin) / Math.max(1, y1 - y0));
+    const left = w / 2 + panX - scale * (x0 + x1) / 2, top = h / 2 + panY - scale * (y0 + y1) / 2;
+    if (origin) { origin.x = left; origin.y = top; }
     for (const { m } of planes) {
-      m.x = w / 2 + panX + scale * (m.x - (x0 + x1) / 2);
-      m.y = h / 2 + panY + scale * (m.y - (y0 + y1) / 2);
+      m.x = left + scale * m.x;
+      m.y = top + scale * m.y;
       m.a *= scale; m.b *= scale; m.c *= scale; m.d *= scale;
     }
     return scale;
+  }
+  // The observation box lives in common XY. Do not reapply a section's
+  // rotation or offset: those are already included in its image matrix.
+  function outline(ctx, box, origin, scale, axis, z, edge = true) {
+    if (!box) return;
+    const { x, y, w, h } = box;
+    ctx.save();
+    ctx.beginPath();
+    const u = origin.x + scale * (axis.a * x + axis.c * y + axis.zx * z);
+    const v = origin.y + scale * (axis.b * x + axis.d * y + axis.zy * z);
+    const ax = scale * axis.a * w, ay = scale * axis.b * w;
+    const bx = scale * axis.c * h, by = scale * axis.d * h;
+    ctx.moveTo(u, v); ctx.lineTo(u + ax, v + ay); ctx.lineTo(u + ax + bx, v + ay + by);
+    ctx.lineTo(u + bx, v + by); ctx.closePath();
+    ctx.lineJoin = 'round'; ctx.lineWidth = edge ? 1.25 : 0.75;
+    ctx.strokeStyle = edge ? 'rgba(255,208,121,.9)' : 'rgba(255,208,121,.5)';
+    ctx.stroke();
+    ctx.restore();
   }
   function plane(ctx, { slice: s, m }, tile, opacity, marker, quality = 'medium') {
     ctx.save();
@@ -203,18 +232,19 @@
     releaseTexture(previews.get(canvas)?.tile);
     previews.delete(canvas);
   }
-  function paintPreview(canvas, slice, settings = {}, { zoom = 1, panX = 0, panY = 0 } = {}) {
+  function paintPreview(canvas, slice, settings = {}, { zoom = 1, panX = 0, panY = 0, overviewOnly = false } = {}) {
     const ctx = canvas.getContext('2d'), { w, h, dpr } = viewport(canvas);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
-    if (!allowed(slice)) { releasePreview(canvas); return { pixel: () => null }; }
-    const m = transform(slice, settings.poses?.[slice.n], basis(0, 0), 0), item = { m, slice };
-    const scale = frame([item], w, h, zoom, panX, panY, 2);
-    const source = slice.native || slice.overview;
+    if (!allowed(slice)) { releasePreview(canvas); return { pixel: () => null, world: () => null, outline() {} }; }
+    const axis = basis(0, 0), origin = {};
+    const m = transform(slice, settings.poses?.[slice.n], axis, 0), item = { m, slice };
+    const scale = frame([item], w, h, zoom, panX, panY, 2, origin);
+    const source = overviewOnly ? slice.overview : slice.native || slice.overview;
     const ramp = transfer(settings.channels, true), key = JSON.stringify(ramp);
     const active = colors.filter(k => settings.channels?.[k]?.enabled);
     // A lone channel at full range can show the exact recorded color,
     // including components outside the nominal stain component.
-    const rgb = active.length === 1 && settings.channels[active[0]].high === 255
+    const rgb = !overviewOnly && active.length === 1 && settings.channels[active[0]].high === 255
       ? slice.native?.frames[active[0]].rgb : null;
     let cached = previews.get(canvas);
     if (!cached || cached.slice !== slice || cached.tile.source !== source || cached.key !== key || cached.rgb !== rgb) {
@@ -226,18 +256,22 @@
     // Smooth minification only. At 1:1 and beyond, retain each native pixel.
     const nativeScale = source && source === slice.native && scale * dpr >= 1 - 1e-9;
     plane(ctx, item, cached.tile, 1, false, nativeScale ? null : 'high');
-    return { pixel(u, v) {
-      const dx = u - m.x, dy = v - m.y, det = m.a * m.d - m.b * m.c;
-      const x = Math.floor((m.d * dx - m.c * dy) / det), y = Math.floor((m.a * dy - m.b * dx) / det);
-      if (!(x >= 0 && x < slice.width && y >= 0 && y < slice.height)) return null;
-      return { x, y, index: Math.floor(y / slice.step) * slice.w + Math.floor(x / slice.step) };
-    } };
+    return {
+      world(u, v) { return { x: (u - origin.x) / scale, y: (v - origin.y) / scale }; },
+      outline(box) { outline(ctx, box, origin, scale, axis, 0); },
+      pixel(u, v) {
+        const dx = u - m.x, dy = v - m.y, det = m.a * m.d - m.b * m.c;
+        const x = Math.floor((m.d * dx - m.c * dy) / det), y = Math.floor((m.a * dy - m.b * dx) / det);
+        if (!(x >= 0 && x < slice.width && y >= 0 && y < slice.height)) return null;
+        return { x, y, index: Math.floor(y / slice.step) * slice.w + Math.floor(x / slice.step) };
+      }
+    };
   }
 
-  function create(canvas) {
+  function create(canvas, onCameraChange) {
     const ctx = canvas.getContext('2d'), doc = canvas.ownerDocument, win = doc.defaultView;
     let slices = [], settings = {}, yaw, pitch, zoom, panX, panY, pointer, pending = null, disposed = false;
-    let ramp, rampKey, buffer, detail, recordedChannel, planeOpacity;
+    let ramp, rampKey, buffer, detail, recordedChannel, planeOpacity, lookup;
     const cache = new Map(), oldStyle = { touchAction: canvas.style.touchAction, cursor: canvas.style.cursor };
     const tabIndex = canvas.tabIndex;
     canvas.tabIndex = 0; canvas.style.touchAction = 'none'; canvas.style.cursor = 'grab';
@@ -245,15 +279,16 @@
       releaseTexture(cache.get(slice)); cache.delete(slice);
     }
     function cached(s, asPoints = false) {
-      const source = asPoints ? undefined : s.overview || s.native;
+      const source = asPoints ? undefined : lookup ? s.overview : s.overview || s.native;
       if (cache.has(s) && cache.get(s).source !== source) drop(s);
-      if (!cache.has(s)) cache.set(s, texture(doc, s, ramp, source, { asPoints, recordedChannel }));
+      if (lookup && !source) return null;
+      if (!cache.has(s)) cache.set(s, texture(doc, s, ramp, source, { asPoints, recordedChannel, lookup }));
       return cache.get(s);
     }
     function imagePlane(s) {
       // Only the selected section may use an additional full-size texture.
       // The overview remains cached for inexpensive pointer movement.
-      if (s.n === settings.selectedN && s.native && s.overview && !pointer) {
+      if (!lookup && s.n === settings.selectedN && s.native && s.overview && !pointer) {
         if (detail?.source !== s.native) {
           releaseTexture(detail);
           detail = texture(doc, s, ramp, s.native, { recordedChannel });
@@ -265,12 +300,13 @@
     function draw() {
       if (disposed) return;
       const { w, h, dpr } = viewport(canvas);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = BG; ctx.fillRect(0, 0, w, h);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = lookup ? '#060d17' : BG; ctx.fillRect(0, 0, w, h);
       if (!slices.length) return;
       const spacing = Math.max(1, number(settings.spacing, 180)), opacity = clamp(number(settings.opacity, 0.55), 0, 1);
       const axis = basis(yaw, pitch), mid = (slices[0].n + slices.at(-1).n) / 2;
       const planes = slices.map(slice => ({ slice, m: transform(slice, settings.poses?.[slice.n], axis, (slice.n - mid) * spacing) }));
-      const scale = frame(planes, w, h, zoom, panX, panY, Math.min(52, w / 12, h / 9));
+      const origin = {}, margin = lookup ? Math.min(w, h) * 0.055 : Math.min(52, w / 12, h / 9);
+      const scale = frame(planes, w, h, zoom, panX, panY, margin, origin);
       // Parallel sections are drawn far-to-near. Turning past the side of
       // the stack reverses the order even when in-plane poses differ.
       if (axis.depth >= 0) planes.reverse();
@@ -286,6 +322,15 @@
         for (const item of planes) plane(ctx, item, imagePlane(item.slice),
           opacity * planeOpacity, false, pointer ? 'low' : 'medium');
       }
+      if (lookup) {
+        const { center, radius, box } = settings.local;
+        const subset = slices.filter(s => Math.abs(s.n - center) <= radius);
+        subset.forEach(({ n }, i) => {
+          const edge = subset[i-1]?.n !== n-1 || subset[i+1]?.n !== n+1;
+          outline(ctx, box, origin, scale, axis, (n - mid) * spacing, edge);
+        });
+        return;
+      }
       const selected = planes.find(p => p.slice.n === settings.selectedN);
       if (selected) plane(ctx, selected, null, 1, true);
       guide(ctx, w, h, axis, slices);
@@ -295,7 +340,9 @@
     }
     function render(items, options) {
       if (disposed) return;
-      settings = options || {};
+      // Keep the scheduled frame's mode consistent with its texture cache
+      // while the dialog prepares the next render.
+      settings = { ...options };
       slices = items.filter(allowed).sort((a, b) => a.n - b.n);
       ramp = transfer(settings.channels);
       // For one stain its opacity is a common multiplier for the whole
@@ -305,7 +352,16 @@
       recordedChannel = single?.high === 255 ? colors[ramp.indexOf(single)] : null;
       planeOpacity = single?.opacity ?? 1;
       if (single) single.opacity = 1;
-      const key = JSON.stringify([settings.mode === 'points', ramp]);
+      const local = settings.mode === 'local' && settings.local;
+      const key = local ? JSON.stringify(['local', local.channel, local.enhance])
+        : JSON.stringify([settings.mode === 'points', ramp]);
+      if (local) {
+        planeOpacity = 1;
+        if (key !== rampKey) {
+          const values = g.ImmunoMIP.lut(local.channel, local.enhance);
+          lookup = { channel: local.channel, rgba: new Uint32Array(values.buffer, values.byteOffset, 256) };
+        }
+      } else lookup = null;
       for (const slice of cache.keys()) if (key !== rampKey || !slices.includes(slice)) drop(slice);
       if (detail && (key !== rampKey || !slices.some(s => s.n === settings.selectedN && s.native === detail.source))) {
         releaseTexture(detail); detail = null;
@@ -314,21 +370,33 @@
       if (!slices.length || settings.mode !== 'points') buffer = null;
       schedule();
     }
-    function view(front) {
-      yaw = (front ? 0 : 58) * RAD; pitch = (front ? 0 : -19) * RAD;
-      zoom = 1; panX = panY = 0; schedule();
+    function camera() { return { yaw, pitch, zoom, panX, panY }; }
+    function changed() {
+      schedule();
+      if (!disposed) onCameraChange?.(camera());
+    }
+    function setCamera(next) {
+      yaw = number(next.yaw, yaw); pitch = number(next.pitch, pitch);
+      zoom = number(next.zoom, zoom); panX = number(next.panX, panX); panY = number(next.panY, panY);
+      schedule();
+    }
+    function view(front, notify = true) {
+      const local = settings.mode === 'local';
+      yaw = (front ? 0 : local ? 46 : 58) * RAD; pitch = (front ? 0 : local ? -15 : -19) * RAD;
+      zoom = 1; panX = panY = 0;
+      if (notify) changed(); else schedule();
     }
     function magnify(factor, x = 0, y = 0) {
       const next = clamp(zoom * factor, 0.2, 32), ratio = next / zoom;
       panX = x + (panX - x) * ratio; panY = y + (panY - y) * ratio; zoom = next;
-      schedule();
+      changed();
     }
     function rotate(dx, dy) {
       yaw = (yaw + dx) % (2 * Math.PI);
       pitch = clamp(pitch + dy, -85 * RAD, 85 * RAD);
       // Exactly edge-on, a plane has no projected area.
       if (Math.abs(Math.cos(yaw)) < 0.004) yaw += (dx >= 0 ? 1 : -1) * 0.009;
-      schedule();
+      changed();
     }
     function release(event) {
       if (pointer && pointer.id === event.pointerId) { pointer = null; canvas.style.cursor = 'grab'; schedule(); }
@@ -344,7 +412,7 @@
         if (!pointer || pointer.id !== e.pointerId) return;
         const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
         pointer.x = e.clientX; pointer.y = e.clientY;
-        if (pointer.pan) { panX += dx; panY += dy; schedule(); }
+        if (pointer.pan) { panX += dx; panY += dy; changed(); }
         else rotate(-dx * 0.009, dy * 0.009);
       },
       pointerup: release, pointercancel: release, lostpointercapture: release,
@@ -373,9 +441,9 @@
     for (const [type, handler] of Object.entries(handlers)) canvas.addEventListener(type, handler, { passive: false });
     const observer = win.ResizeObserver && new win.ResizeObserver(schedule);
     observer?.observe(canvas); win.addEventListener('resize', schedule);
-    view(false);
+    view(false, false);
     return {
-      render, reset: () => view(false), front: () => view(true), resize: schedule,
+      render, camera, setCamera, rotate, flush: draw, reset: () => view(false), front: () => view(true), resize: schedule,
       exportPng() {
         if (disposed) throw new Error('免染3D表示を閉じました。');
         draw(); return canvas.toDataURL('image/png');
@@ -396,5 +464,6 @@
     };
   }
 
-  g.ImmunoRenderer = Object.freeze({ create, paintPreview, releasePreview });
+  const geometry = Object.freeze({ basis, transform, frame });
+  g.ImmunoRenderer = Object.freeze({ create, paintPreview, releasePreview, geometry });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -14,6 +14,7 @@ test('offline build bundles local dependencies, licenses, workers and no workspa
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-build-'));
   t.after(() => fs.rm(output, { recursive: true, force: true }));
   const { manifest, bytes, entries } = await buildOffline({ output, includeRuntime: false });
+  assert.equal(manifest.appVersion, require('../package.json').version);
   assert.equal(manifest.runtimeIncluded, false);
   assert.equal(manifest.size, bytes.length);
   assert.equal(manifest.sha256, crypto.createHash('sha256').update(bytes).digest('hex'));
@@ -52,9 +53,18 @@ test('offline build bundles local dependencies, licenses, workers and no workspa
     const html = entries.get(name).toString();
     assert.doesNotMatch(html, /<script\b[^>]*src=["']https?:/);
     if (html.includes('UTIF.js')) assert.ok(html.indexOf('pako.min.js') >= 0 && html.indexOf('pako.min.js') < html.indexOf('UTIF.js'));
+    const assets = [];
     for (const match of html.matchAll(/<(?:script|link)\b[^>]*(?:src|href)="([^"?#]+)(?:[?#][^"]*)?"/g)) {
       const relative = path.posix.normalize(path.posix.join(path.posix.dirname(name), match[1]));
       assert.ok(entries.has(relative), name + ' references missing asset ' + relative);
+      assets.push(relative);
+    }
+    if (name === 'app/index.html' || name === 'app/stack3d/index.html') {
+      const localView = ['app/stack3d/immuno-dialog.css', 'app/stack3d/immuno-local.css',
+        'app/stack3d/immuno-renderer.js', 'app/lib/immuno-mip.js',
+        'app/stack3d/immuno-local.js', 'app/stack3d/immuno-dialog.js'];
+      assert.deepEqual(assets.filter(asset => localView.includes(asset)), localView,
+        name + ' loads the paired 3D view and its dependencies in order');
     }
   }
   const css = entries.get('app/vendor/tailwind.css').toString();
