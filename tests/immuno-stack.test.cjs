@@ -1,0 +1,196 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const { startBrowserHarness, seedViewerProject } = require('./browser-harness.cjs');
+const utif = require.resolve('utif/UTIF.js');
+
+// Publish the fixture bytes under different, absent project IDs on the mock
+// service. Only the metadata reaches Master until openTemporary is called.
+function mockRemoteIF() {
+  const records = new Map(), readBytes = ProjectStorage.getBlob.bind(ProjectStorage);
+  window.ifTemporary = [];
+  Cloud.configured = Cloud.signedIn = () => true;
+  Cloud.listProjects = async () => {
+    const rows = [];
+    for (const p of await ProjectStorage.listProjects()) {
+      p.id = 'remote-' + p.id;
+      records.set(p.id, p);
+      rows.push({ id:p.id, display_name:p.displayName, folder_path:[], updated_at:p.updatedAt,
+        bundle_path:p.id + '/v1.zip', bundle_rev:1, meta:Cloud.metaOf(p), state:Cloud.stateOf(p) });
+    }
+    return rows;
+  };
+  ProjectSync.openTemporary = async (id, options) => {
+    window.ifTemporary.push({ id, expected:options.expectedRow?.id, requireAbsent:options.requireAbsent,
+      present:!!(await ProjectStorage.getProject(id)) });
+    return { project:records.get(id), row:options.expectedRow, storage:{getBlob:readBytes} };
+  };
+}
+
+async function setup(t, numbers, master = false) {
+  const h = await startBrowserHarness();
+  t.after(() => h.close());
+  const { page, baseURL } = h;
+  for (const n of numbers) await seedViewerProject(page, baseURL, { id: 'stack-if-' + n });
+  await page.addScriptTag({ path: utif });
+  const original = await page.evaluate(async numbers => {
+    const width = 512, height = 384, size = width * height * 3;
+    const ifd = UTIF.encode([{ t256: [width], t257: [height], t258: [8, 8, 8], t259: [1],
+      t262: [2], t273: [512], t277: [3], t278: [height], t279: [size], t284: [1] }]);
+    for (const n of numbers) {
+      const p = await ProjectStorage.getProject('stack-if-' + n);
+      p.displayName = 'Mouse_tissue_1set_' + n;
+      p.atlas = { species: 'mouse', seriesId: 'mouse_tissue_1set', seriesName: 'tissue_1set',
+        specimenId: 'tissue_1set', sectionNumber: n, coordinateMode: 'pixel' };
+      p.plane = 'coronal';
+      p.sliceId = String(n);
+      p.stack3d = { schemaVersion: 1, coordinateMode: 'pixel', offsetXPx: n / 10, offsetYPx: 0, rotationDeg: 7 };
+      p.valueDisplay = { mode: 'raw' };
+      delete p.normalization;
+      // Intentionally keep complete, decodable data on the two held sections.
+      // Section 29 has three channels but the blue one belongs to another set.
+      const channels = [['TH', 1, 31], ['TPH2', 0, 38], ['Hoechst', 2, 65]];
+      for (const [i, [label, component, level]] of channels.entries()) {
+        const bytes = new Uint8Array(512 + size);
+        bytes.set(new Uint8Array(ifd));
+        for (let y = 64; y < 320; y++) for (let x = 96; x < 416; x++)
+          bytes[512 + (y * width + x) * 3 + component] = level + n - 25;
+        const filename = (n === 29 && i === 2 ? 'other' : n) + '_CH' + (i + 1) + '.tif';
+        const mime = 'image/tiff', blob = new Blob([bytes], { type: mime });
+        const blobId = await ProjectStorage.putBlob({ blob, filename, mime });
+        p.images['IMMUNO_CH' + (i + 1)] = { blobId, filename, mime, label, order: i };
+      }
+      await ProjectStorage.putProject(p);
+    }
+    return ProjectStorage.listProjects();
+  }, numbers);
+  await page.route('**/UTIF.js', route => route.fulfill({ path: utif, contentType: 'application/javascript' }));
+  await page.route('**/lib/cloud-config.js', route => route.fulfill({
+    contentType: 'application/javascript', body: 'window.CLOUD_CONFIG = {};'
+  }));
+  if (master === 'remote') {
+    const sync = await fs.readFile(require.resolve('../lib/project-sync.js'), 'utf8');
+    await page.route(url => url.origin === baseURL && url.pathname === '/lib/project-sync.js', route => route.fulfill({
+      contentType:'application/javascript', body:sync + '\n;(' + mockRemoteIF.toString() + ')();'
+    }));
+  }
+  await page.goto(baseURL + (master ? '/index.html' : '/stack3d/index.html') + '?series=mouse_tissue_1set');
+  if (master) await page.locator('#open-immuno3d').waitFor();
+  else await page.waitForFunction(count => window.__stack3dReady && window.Atlas3D?.sections.length === count, numbers.length);
+  // Only record the reads triggered by opening the IF workspace.
+  await page.evaluate(() => {
+    window.ifBlobReads = [];
+    const getBlob = ProjectStorage.getBlob.bind(ProjectStorage);
+    ProjectStorage.getBlob = id => {
+      window.ifBlobReads.push(id);
+      return getBlob(id);
+    };
+  });
+  return { ...h, original };
+}
+
+async function openIF(page, button = '#if3d-open') {
+  await page.locator(button).click();
+  await page.locator('#if3d').waitFor();
+  await page.waitForFunction(() => /2\s*切片/.test(document.querySelector('#if3d-status')?.textContent) &&
+    document.querySelectorAll('#if3d-slice option').length === 2);
+  assert.deepEqual(await page.locator('#if3d-slice option').evaluateAll(nodes => nodes.map(o => o.value)), ['25', '28']);
+}
+
+async function setNumber(page, id, value) {
+  await page.locator('#if3d-' + id).evaluate((control, value) => {
+    control.value = String(value);
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+  }, value);
+}
+
+test('IF 3D loads valid native channels only, renders both modes and preserves every MSI project',
+  { timeout: 90000 }, async t => {
+    const { page, original, errors } = await setup(t, [28, 26, 29, 27, 25]);
+    await openIF(page);
+    const allowed = original.filter(p => [25, 28].includes(p.atlas.sectionNumber));
+    const expected = allowed.flatMap(p => Object.values(p.images).map(image => image.blobId));
+    const all = original.flatMap(p => Object.values(p.images).map(image => image.blobId));
+    const reads = await page.evaluate(() => window.ifBlobReads);
+    assert.deepEqual(new Set(reads.filter(id => all.includes(id))), new Set(expected));
+    await page.locator('#if3d-canvas').waitFor();
+    await page.locator('#if3d-preview').waitFor();
+    assert.equal(await page.locator('#if3d-G').isChecked(), true);
+    await page.locator('#if3d-mode').selectOption('planes');
+    await page.locator('#if3d-slice').selectOption('28');
+    await page.locator('#if3d-R').uncheck();
+    await page.locator('#if3d-B').uncheck();
+    await setNumber(page, 'G-threshold', 0);
+    await page.waitForFunction(() => {
+      const c = document.querySelector('#if3d-preview'), ctx = c.getContext('2d');
+      const [r, g, b] = ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
+      return g > r + 20 && g > b + 20;
+    });
+    await setNumber(page, 'G-threshold', 255);
+    await page.waitForFunction(() => {
+      const c = document.querySelector('#if3d-preview'), ctx = c.getContext('2d');
+      const [r, g, b] = ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
+      return g <= Math.max(r, b) + 20;
+    });
+    await page.locator('#if3d-R').check();
+    await page.locator('#if3d-B').check();
+    await page.locator('#if3d-mode').selectOption('points');
+    await setNumber(page, 'rotation', 10);
+    await setNumber(page, 'dx', 8);
+    await setNumber(page, 'dy', -8);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#if3d-png').click()
+    ]);
+    const png = await fs.readFile(await download.path());
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.ok(png.readUInt32BE(16) > 1 && png.readUInt32BE(20) > 1);
+    await page.locator('#if3d-close').click();
+    await page.locator('#if3d').waitFor({ state: 'hidden' });
+    await openIF(page);
+    await page.locator('#if3d-close').click();
+    await page.locator('#if3d').waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('an MSI series with only held or mismatched IF acquisitions keeps its ordinary 3D view',
+  { timeout: 60000 }, async t => {
+    const { page, original, errors } = await setup(t, [26, 27, 29]);
+    assert.equal(await page.locator('#if3d-open').isVisible(), false);
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('Master opens IF 3D directly without reading MSI rasters, held sections, or mixed channels',
+  { timeout: 60000 }, async t => {
+    const { page, original, errors } = await setup(t, [27, 26, 29, 25, 28], true);
+    const masterUrl = page.url();
+    await openIF(page, '#open-immuno3d');
+    await page.locator('#if3d-canvas').waitFor();
+    const expected = original.filter(p => [25, 28].includes(p.atlas.sectionNumber))
+      .flatMap(p => Object.values(p.images).map(image => image.blobId));
+    assert.deepEqual(new Set(await page.evaluate(() => window.ifBlobReads)), new Set(expected));
+    await page.locator('#if3d-close').click();
+    await page.locator('#if3d').waitFor({ state: 'hidden' });
+    assert.equal(page.url(), masterUrl);
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
+
+test('Master requests only the two eligible remote IF projects as temporary, revision-guarded reads',
+  { timeout: 60000 }, async t => {
+    const { page, original, errors } = await setup(t, [25, 26, 27, 28, 29], 'remote');
+    assert.deepEqual(await page.evaluate(() => window.ifTemporary), []);
+    await openIF(page, '#open-immuno3d');
+    const requested = await page.evaluate(() => window.ifTemporary);
+    assert.deepEqual(requested, ['remote-stack-if-25', 'remote-stack-if-28'].map(id => ({
+      id, expected:id, requireAbsent:true, present:false
+    })));
+    await page.locator('#if3d-close').click();
+    await page.locator('#if3d').waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => ProjectStorage.listProjects()), original);
+    assert.deepEqual(errors, []);
+  });
