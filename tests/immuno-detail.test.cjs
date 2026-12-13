@@ -103,7 +103,24 @@ test('IF detail preserves TIFF colour, measures native pixels and isolates new p
     await page.keyboard.press('Escape');
     await page.locator('#if3d-detail').waitFor({ state:'detached' });
     assert.equal(await page.locator('#if3d:modal').count(), 1);
-    await page.evaluate(() => ImmunoDetail.open(detailInput));
+    await page.evaluate(() => ImmunoDetail.open({ ...detailInput, focus:{ x:54, y:19, channel:'R' } }));
+    assert.match(await el('point').textContent(), /x 54.*y 19.*TPH2 2/);
+    const inspectFocus = async () => {
+      const rgba = await el('canvas').evaluate(async c => {
+        await new Promise(requestAnimationFrame);
+        const r = c.getBoundingClientRect(), x = Math.floor(c.width / 2), y = Math.floor(c.height / 2);
+        c.dispatchEvent(new PointerEvent('pointermove', { isPrimary:true,
+          clientX:r.left + (x + 0.5) * r.width / c.width,
+          clientY:r.top + (y + 0.5) * r.height / c.height }));
+        return Array.from(c.getContext('2d').getImageData(x, y, 1, 1).data);
+      });
+      assert.deepEqual(rgba, [2,9,7,255]); // The crosshair does not cover the source pixel.
+      assert.match(await el('hover').textContent(), /x 54.*y 19.*TPH2 2/);
+    };
+    await inspectFocus();
+    await click('fit');
+    await click('center');
+    await inspectFocus();
     await el('roi').selectOption({ index:2 });
     page.once('dialog', dialog => dialog.accept());
     await click('remove');

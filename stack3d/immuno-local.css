@@ -1,0 +1,65 @@
+/* All paired controls remain scoped to the IF dialog. Changing layout does
+   not move, resize, or clear the canvases of the separate MSI application. */
+#if3d:not(.if3-local) .if3-pair-only,
+#if3d.if3-local .if3-original,
+#if3d.if3-local .if3-range { display:none; }
+#if3d.if3-local { width:min(1880px,97vw); }
+#if3d.if3-local #if3d-body { grid-template-columns:minmax(0,1fr) clamp(328px,22%,400px); }
+#if3d.if3-local .if3-main {
+  --gap:10px;
+  flex:1 0 265px;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-rows:36px minmax(0,1fr);
+  gap:0 var(--gap);
+}
+#if3d.if3-local #if3d-canvas,
+#if3d .if3-projection { position:relative; grid-row:2; border-radius:0 0 7px 7px; overflow:hidden; background:#060d17; width:100%; height:100%; min-height:0; }
+#if3d.if3-local #if3d-canvas { grid-column:1; }
+#if3d .if3-projection { grid-column:2; }
+#if3d .if3-left-caption, #if3d .if3-right-caption {
+  display:flex; align-items:center; justify-content:space-between; gap:4px;
+  background:#152436; padding:5px 12px; border-radius:7px 7px 0 0;
+}
+#if3d .if3-right-caption { color:#a5efdb; background:#143031; }
+#if3d .if3-left-caption span, #if3d .if3-right-caption span { font-size:12px; color:#c3d6e4; }
+#if3d #if3d-mip { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+#if3d #if3d-mip:focus-visible { outline:2px solid #85b7ff; outline-offset:-2px; }
+#if3d-local-marker { position:absolute; width:15px; height:15px; border-radius:50%; transform:translate(-50%,-50%); border:1px solid #fff3ab; box-shadow:0 0 0 1px #0e1629; pointer-events:none; }
+#if3d .if3-readout { margin-top:8px; gap:8px; color:#c6d9eb; font-size:12px; }
+#if3d .if3-readout > div { display:flex; align-items:center; gap:8px; min-width:0; }
+#if3d-local-state { color:#ebc28f; }
+#if3d-local-state[data-state=ready] { color:#94e2cd; }
+#if3d-local-state[data-state=error] { color:#ffab93; }
+#if3d-local-hit { font-variant-numeric:tabular-nums; max-width:min(360px,48vw); white-space:nowrap; overflow:auto; scrollbar-width:thin; }
+#if3d .if3-settings .if3-row { margin:8px 0; justify-content:space-between; color:#c5d4e1; font-size:12px; }
+#if3d .if3-settings input[type=number] { width:54px; }
+#if3d .if3-settings select { max-width:140px; }
+#if3d .if3-settings h3 { margin-top:12px; padding-top:11px; }
+#if3d .if3-settings h3:first-child { margin-top:0; padding:0; }
+#if3d .if3-settings button[aria-pressed=true] { background:#174438; color:#abebd8; border-color:#377764; }
+#if3d-local-box { display:block; width:100%; height:clamp(144px,21vh,240px); cursor:crosshair; touch-action:none; border-radius:6px; background:#000; }
+#if3d-local-range { color:#ffd191; font-size:12px; margin-bottom:7px; font-variant-numeric:tabular-nums; }
+#if3d #if3d-strip .if3-in-range:not([aria-pressed=true]) { border-color:#c6985a; color:#f5c78d; }
+#if3d #if3d-local-stats { font-size:11px; line-height:1.55; }
+@media(max-width:1050px) {
+  #if3d .if3-left-caption, #if3d .if3-right-caption { padding-inline:7px; }
+  #if3d .if3-left-caption span, #if3d .if3-right-caption span { font-size:11px; }
+}
+@media(max-width:640px) {
+  #if3d.if3-local .if3-main { flex:none; grid-template-columns:minmax(0,1fr); grid-template-rows:32px 33dvh 32px 33dvh; gap:0; }
+  #if3d .if3-right-caption { grid-row:3; }
+  #if3d .if3-projection { grid-row:4; grid-column:1; }
+  #if3d-local-hit { max-width:80vw; }
+}
+/* Keep the projection height stable when the hit or the tie picker appears.
+   Changing canvas geometry would invalidate the just-selected source pixel. */
+#if3d .if3-readout { display:grid; grid-template-columns:minmax(168px,34%) minmax(0,1fr); }
+#if3d .if3-readout > div { flex-wrap:nowrap; height:36px; overflow:auto; scrollbar-width:thin; }
+#if3d .if3-readout > div:last-child { justify-content:flex-end; }
+#if3d .if3-readout :is(button,select) { width:auto; flex:none; white-space:nowrap; }
+#if3d #if3d-local-hit { min-width:0; }
+@media(max-width:1140px) {
+  #if3d .if3-readout { grid-template-columns:minmax(0,1fr); gap:0; }
+  #if3d .if3-readout > div:last-child { justify-content:flex-start; }
+}

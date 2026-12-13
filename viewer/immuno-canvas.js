@@ -73,7 +73,7 @@
     canvas.style.touchAction = 'none';
     let frame = null, channel, low, high, dirty = false;
     let turn = 0, zoom = 1, dx = 0, dy = 0, actual = false;
-    let rois = [], activeId, drawing = false, draft = [], hover = null;
+    let rois = [], activeId, drawing = false, draft = [], hover = null, marker = null;
     let drag = null, dragged = false, pending = null, destroyed = false;
     const snapshot = () => draft.map(p => p.slice());
     const geometry = rect => view(frame, rect.width, rect.height, turn, zoom, dx, dy, actual);
@@ -133,6 +133,15 @@
           ctx.stroke();
           ctx.fillStyle = '#ff95e8';
           ctx.fill();
+        }
+      }
+      if (marker) {
+        // Draw a crosshair around the source pixel without covering it.
+        const [x, y] = transform.screen(marker.x + 0.5, marker.y + 0.5);
+        const gap = Math.max(5, transform.scale / 2 + 2);
+        for (const sign of [-1, 1]) {
+          outline([[x + sign * gap, y], [x + sign * (gap + 12), y]], '#ffce67', false);
+          outline([[x, y + sign * gap], [x, y + sign * (gap + 12)]], '#ffce67', false);
         }
       }
     }
@@ -258,7 +267,7 @@
         low = min;
         high = max;
         if (!frame) source.width = source.height = 0;
-        if (reset) { turn = 0; fit(); }
+        if (reset) { marker = null; turn = 0; fit(); }
         else invalidate();
       },
       setRois(items, id) { rois = items || []; activeId = id; invalidate(); },
@@ -274,6 +283,23 @@
         const scale = geometry(rect).scale * (global.devicePixelRatio || 1);
         actual = true;
         setZoom(zoom / scale);
+      },
+      focusPixel(x, y) {
+        if (!frame || !Number.isInteger(x) || !Number.isInteger(y) ||
+            x < 0 || y < 0 || x >= frame.width || y >= frame.height) return;
+        const rect = canvas.getBoundingClientRect(), dpr = global.devicePixelRatio || 1;
+        const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+        if (!w || !h) return;
+        // Place the chosen native pixel exactly at the central backing pixel,
+        // including odd image/viewport dimensions and non-integral DPR.
+        marker = { x, y };
+        turn = 0;
+        zoom = 1;
+        actual = true;
+        dx = (Math.floor(w / 2) - x - (w - frame.width) / 2) * rect.width / w;
+        dy = (Math.floor(h / 2) - y - (h - frame.height) / 2) * rect.height / h;
+        updateHover(null);
+        invalidate();
       },
       rotate(deg) { turn = ((turn + Math.round(deg / 90)) % 4 + 4) % 4; fit(); },
       destroy() {

@@ -25,6 +25,10 @@
           </div>
         </div>
         <p id="if3d-detail-file"></p>
+        <div class="ifdetail-controls" id="if3d-detail-focus" hidden>
+          <output id="if3d-detail-point"></output>
+          <button id="if3d-detail-center">この画素を等倍で表示</button>
+        </div>
         <div class="ifdetail-frame">
           <canvas id="if3d-detail-canvas" aria-label="免染TIFFの原画と多角形ROI"></canvas>
         </div>
@@ -58,7 +62,7 @@
       </div>
     </div>`;
 
-  function open({ slice, channels, signal, onChange }) {
+  function open({ slice, channels, signal, onChange, focus }) {
     if (signal?.aborted || document.getElementById('if3d-detail')) return;
     const { native: data, analysis } = slice;
     const { frames, source } = data;
@@ -75,6 +79,17 @@
       upper[k] = channels[k].high;
     }
     channel.value = keys.find(k => channels[k].enabled) || 'G';
+    if (Number.isInteger(focus?.x) && Number.isInteger(focus.y) &&
+        focus.x >= 0 && focus.x < source.width && focus.y >= 0 && focus.y < source.height) {
+      const { x, y } = focus;
+      const key = keys.includes(focus.channel) ? focus.channel : channel.value;
+      channel.value = key;
+      upper[key] = 255;
+      el('focus').hidden = false;
+      el('point').textContent = 'MIPの元画素　x ' + x + '　y ' + y + '　｜　' +
+        stains[key] + ' ' + frames[key].values[y * source.width + x];
+      el('center').onclick = () => canvas.focusPixel(x, y);
+    }
     el('title').textContent = '免染TIFF　Slice ' + slice.n;
     el('size').textContent = source.width + ' × ' + source.height + ' px';
     let draft = [];
@@ -214,6 +229,7 @@
     dialog.showModal();
     showFrame();
     listRegions();
+    if (!el('focus').hidden) canvas.focusPixel(focus.x, focus.y);
   }
   g.ImmunoDetail = Object.freeze({ open, maxAdditions });
 })(window);

@@ -404,3 +404,78 @@ test('held, failed and duplicate TIFF sources never become selectable', async ()
   assert.equal(seen.length, before);
   assert.ok(!seen.some(id => id.startsWith('26:')));
 });
+
+test('local projection validates requested files only, never retaining RGB or replacing the selected TIFF', async () => {
+  const reads = [], decodes = [];
+  let changed = '';
+  const { load, candidates } = api((raw, key, { rgb } = {}) => {
+    decodes.push([key, !!rgb]);
+    const frame = { width:2, height:1, values:new Uint8Array(raw) };
+    if (rgb) frame.rgb = new Uint8Array(6);
+    if (changed === 'size') { frame.width = 1; frame.height = 2; }
+    return frame;
+  });
+  const stack = await load(candidates([section(25), section(28)]), {
+    tiff:true, read(id) {
+      reads.push(id);
+      return read(changed === 'file' ? '11:3' : id);
+    }
+  });
+  const [a, b] = stack.slices, current = await stack.native(a);
+  reads.length = decodes.length = 0;
+  const cached = await stack.readLocal(a, ['R']);
+  assert.equal(cached.frames.R.values, current.frames.R.values);
+  assert.equal(cached.frames.R.rgb, undefined);
+  assert.deepEqual(Object.keys(cached.frames), ['R']);
+  const result = await stack.readLocal(b, ['R','B']);
+  assert.deepEqual([result.width, result.height], [2,1]);
+  assert.deepEqual(Object.keys(result.frames), ['R','B']);
+  assert.deepEqual([...result.frames.R.values], [28,2]);
+  assert.deepEqual([...result.frames.B.values], [28,3]);
+  assert.equal(result.frames.B.rgb, undefined);
+  assert.equal(await stack.native(a), current);
+  await assert.rejects(stack.readLocal(b, ['U']), /染色/);
+  await assert.rejects(stack.readLocal({ ...b, n:26 }, ['R']), /対象切片/);
+  assert.deepEqual(reads, ['28:2','28:3']);
+  assert.deepEqual(decodes, [['R',false],['B',false]]);
+  changed = 'file';
+  await assert.rejects(stack.readLocal(b, ['B']), /変更/);
+  assert.equal(decodes.length, 2); // Stop before decoding any changed TIFF.
+  changed = 'size';
+  await assert.rejects(stack.readLocal(b, ['B']), /寸法/);
+  stack.release();
+  await assert.rejects(stack.readLocal(a, ['B']), { name:'AbortError' });
+});
+
+test('local and selected reads cancel independently, with no stale result on close or supersession', async () => {
+  const { load, masterCandidates } = api(), pending = [];
+  let waiting = false;
+  const stack = await load(masterCandidates([section(8), cloudStub(9), cloudStub(10)]), {
+    tiff:true, read,
+    async openTemporary(project, signal) {
+      if (waiting) await new Promise(resolve => pending.push({ signal, resolve }));
+      return { project:section(project.atlas.sectionNumber), storage:{ getBlob:read } };
+    }
+  });
+  waiting = true;
+  const [a,b,c] = stack.slices;
+  const selection = stack.native(b), controller = new AbortController();
+  const transient = stack.readLocal(c, ['R'], controller.signal);
+  controller.abort();
+  assert.equal(pending[0].signal.aborted, false);
+  assert.equal(pending[1].signal.aborted, true);
+  pending[0].resolve(); pending[1].resolve();
+  await assert.rejects(transient, { name:'AbortError' });
+  assert.equal((await selection).source.sha256, b.source.sha256);
+  const first = stack.readLocal(c, ['G']);
+  const next = stack.readLocal(a, ['G']);
+  assert.equal(pending[2].signal.aborted, true);
+  pending[2].resolve();
+  await assert.rejects(first, { name:'AbortError' });
+  assert.deepEqual([...(await next).frames.G.values], [8,1]);
+  const last = stack.readLocal(c, ['R']);
+  stack.release();
+  assert.equal(pending[3].signal.aborted, true);
+  pending[3].resolve();
+  await assert.rejects(last, { name:'AbortError' });
+});
