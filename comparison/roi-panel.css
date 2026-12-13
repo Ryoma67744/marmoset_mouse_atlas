@@ -1,0 +1,88 @@
+/* ROI comparison shares the existing map colors, fonts and breakpoints. */
+#marmoset-st-mock {
+  --rc-green:light-dark(#077367,#7adfd0);
+  --rc-soft:light-dark(#e6f5ef,#173d39);
+  --rc-hover:light-dark(#edf3fa,#233749);
+}
+#marmoset-st-mock .mx-content{grid-template-columns:minmax(0,1fr)}
+#marmoset-st-mock :is(.rc-panel,.rc-navigation,#rc-map-info){
+  min-width:0;scroll-margin-top:12px;
+  & :is(button,input,select,textarea){font:inherit;font-size:13px;color:var(--mx-ink);max-width:100%}
+  & button{font-weight:550}
+  & button:disabled{cursor:default;opacity:.5}
+  & button:not(:disabled):hover{background:var(--rc-hover)}
+  & :is(input[type=checkbox]){width:15px;min-height:15px;accent-color:var(--rc-green);vertical-align:middle}
+  & :is(input,select){min-width:0}
+  & label{font-size:13px;color:var(--mx-muted)}
+  & :focus-visible{outline:2px solid var(--mx-accent);outline-offset:2px}
+}
+#marmoset-st-mock :is(.rc-navigation,.rc-head,.rc-row,.rc-switch,#rc-map-info){
+  display:flex;align-items:center;flex-wrap:wrap;gap:9px;min-width:0;
+}
+#marmoset-st-mock :is(.rc-navigation,.rc-head,#rc-map-info){justify-content:space-between}
+#marmoset-st-mock :is(.rc-navigation,#rc-map-info,#rc-counts){font-size:12px;color:var(--mx-muted)}
+#marmoset-st-mock .rc-switch{border-bottom:1px solid var(--mx-line);gap:4px}
+#marmoset-st-mock .rc-switch button{
+  border:0;background:transparent;color:var(--mx-muted);border-radius:4px 4px 0 0;padding:8px 15px;
+  font-size:14px;border-bottom:3px solid transparent;
+}
+#marmoset-st-mock .rc-switch button[aria-pressed=true]{border-color:var(--rc-green);color:var(--rc-green);font-weight:700;background:var(--rc-soft)}
+#marmoset-st-mock .rc-panel{
+  min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+  padding:17px 19px;background:var(--mx-panel);border:1px solid var(--mx-line);border-radius:12px;
+  font-size:13px;
+  & h3{font-size:17px;font-weight:700}
+  & p{font-size:12px;color:var(--mx-muted);line-height:1.6}
+  & :is(summary,.rc-primary){cursor:pointer}
+  & summary{color:var(--mx-accent);font-weight:600;font-size:13px}
+  & summary span{display:inline;font-weight:400;color:var(--mx-muted);overflow-wrap:anywhere}
+  & .rc-box{padding:12px;background:var(--mx-bg);border-radius:8px;display:grid;gap:8px}
+  & :is(.rc-actions,.rc-runbar) :is(span,.rc-downloads){margin-left:auto}
+  & .rc-primary{background:var(--rc-green);color:var(--mx-panel);font-weight:700;padding:9px 20px;border-color:transparent;margin-left:auto}
+  & .rc-primary:hover:not(:disabled){background:var(--rc-green);filter:brightness(1.12)}
+  &.rc-panel[aria-busy=true] :is(.rc-actions,.rc-runbar,#rc-options,#rc-groups){display:none}
+}
+#marmoset-st-mock #rc-groups{display:grid;gap:7px}
+#marmoset-st-mock .rc-group{display:grid;grid-template-columns:minmax(80px,1fr) minmax(120px,1.7fr) minmax(85px,1.3fr) 145px auto;gap:10px;align-items:end}
+#marmoset-st-mock .rc-group :is(input:not([type=checkbox]),select){display:block;width:100%;margin-top:3px}
+#marmoset-st-mock .rc-group:focus-within label{color:var(--rc-green)}
+#marmoset-st-mock .rc-polys{position:relative;align-self:end;padding:7px 5px;margin:0;border:none}
+#marmoset-st-mock .rc-polys>div{position:absolute;z-index:5;right:0;display:grid;gap:6px;background:var(--mx-panel);border:1px solid var(--mx-line);width:min(270px,76vw);padding:10px;border-radius:8px;box-shadow:0 6px 16px #10253724;max-height:260px;overflow:auto;overflow-wrap:anywhere}
+#marmoset-st-mock #rc-options{padding:9px 0;border-top:1px solid var(--mx-line);border-bottom:1px solid var(--mx-line);margin:0}
+#marmoset-st-mock .rc-fields{display:grid;grid-template-columns:1fr 2.5fr;gap:14px;padding:14px 0 0}
+#marmoset-st-mock .rc-fields>div{display:grid;gap:8px;align-content:start;min-width:0}
+#marmoset-st-mock .rc-fields textarea{resize:vertical;line-height:1.6;background:var(--mx-bg);border-radius:7px;border:1px solid var(--mx-line);padding:7px 10px;width:100%}
+#marmoset-st-mock :is(#rc-message,#rc-download-status,#rc-highlight){font-size:13px;color:var(--rc-green);overflow-wrap:anywhere}
+#marmoset-st-mock #rc-setup :is(.rc-warning,.rc-hint){color:var(--mx-warm);overflow-wrap:anywhere}
+#marmoset-st-mock :is(#rc-message,#rc-download-status,#rc-support,#rc-gene-status):empty{display:none}
+#marmoset-st-mock #rc-support{margin-top:-9px}
+#marmoset-st-mock #rc-map-info{scroll-margin-top:12px}
+#marmoset-st-mock .rc-legend{display:flex;gap:7px;overflow:auto;padding:6px 2px 3px}
+#marmoset-st-mock .rc-value{display:grid;gap:2px;font-size:12px;text-align:left;min-width:max-content;border-left:3px solid var(--mx-accent)}
+#marmoset-st-mock .rc-value[data-kind=ST]{border-left-color:var(--rc-green)}
+#marmoset-st-mock .rc-value small{color:var(--mx-muted);font-weight:400;font-size:12px}
+#marmoset-st-mock .rc-data{overflow:auto;max-height:min(64vh,590px);border:1px solid var(--mx-line);border-radius:8px}
+#marmoset-st-mock .rc-data table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;text-align:left;line-height:1.5}
+#marmoset-st-mock .rc-data th{position:sticky;top:0;background:var(--mx-bg);color:var(--mx-muted);z-index:1}
+#marmoset-st-mock .rc-data :is(td,th){padding:6px 10px;white-space:nowrap;border-bottom:1px solid var(--mx-line)}
+#marmoset-st-mock .rc-data td:last-child{white-space:normal;min-width:94px}
+#marmoset-st-mock .rc-data :is(.rc-chosen,tr:hover){background:var(--rc-soft)}
+#marmoset-st-mock .rc-data button{min-height:26px;padding:3px 8px}
+#marmoset-st-mock .rc-filtering .mx-roi-shape:not(:hover){fill-opacity:0;opacity:.34}
+#marmoset-st-mock.rc-active .mx-surface{height:clamp(290px,37vh,450px)}
+#marmoset-st-mock.rc-active .mx-gene-info{max-height:240px;overflow:auto}
+@media(max-width:850px){
+ #marmoset-st-mock .rc-group{grid-template-columns:1fr 1fr;align-items:end;gap:5px;border-left:3px solid var(--mx-line);padding-left:8px}
+ #marmoset-st-mock .rc-group>button{justify-self:start;grid-column:2;grid-row:1}
+ #marmoset-st-mock .rc-group .rc-polys{grid-column:1/-1}
+ #marmoset-st-mock .rc-polys>div{left:0;right:auto}
+ #marmoset-st-mock .rc-fields{grid-template-columns:1fr}
+ #marmoset-st-mock.rc-active .mx-pair{grid-template-columns:1fr}
+ #marmoset-st-mock .rc-panel{padding:12px;overflow-wrap:anywhere}
+ #marmoset-st-mock .rc-panel .rc-downloads{margin-left:0}
+ #marmoset-st-mock .rc-switch button{padding:6px 9px;font-size:13px}
+ #marmoset-st-mock .rc-row label{max-width:100%}
+}
+#marmoset-st-mock #rc-run.rc-primary{color:var(--mx-panel)}
+#marmoset-st-mock #rc-availability:empty{display:none}
+#marmoset-st-mock .rc-panel .rc-data th{top:-1px}

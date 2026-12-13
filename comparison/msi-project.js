@@ -160,6 +160,9 @@
       throw failure('PROJECT_MISMATCH', '保存済み切片とMSI–ST対応情報が一致しません。個別ページで確認してください。', projectId);
     }
     const bounds = geometry(project), count = bounds.width * bounds.height;
+    // Keep the native arrays already read for this exact view. The optional
+    // ROI analysis must not reread displayed channels from a later revision.
+    const nativeByBlob = new Map(), moleculeKeys = new Map();
     const rasters = await Promise.all(MOLECULES.map(async molecule => {
       const candidates = (project.molecules || []).filter(item => item.key === 'MSI_' + molecule.id || item.name === molecule.id);
       if (candidates.length > 1) throw failure('AMBIGUOUS_MOLECULE', molecule.id + 'の登録が重複しています。個別ページで確認してください。', projectId);
@@ -167,6 +170,8 @@
       const values = await storage.getValueRaster(candidates[0].blobId);
       if (!(values instanceof Float32Array) || values.length !== count) throw failure('INVALID_RASTER', molecule.id + 'の生信号を読み込めません。個別ページでデータを読み込み直してください。', projectId);
       if (values.some(value => !Number.isFinite(value) && !Number.isNaN(value))) throw failure('INVALID_RASTER', molecule.id + 'の生信号に無限値が含まれています。', projectId);
+      nativeByBlob.set(candidates[0].blobId, values);
+      moleculeKeys.set(molecule.id, candidates[0].key);
       return values;
     }));
     if (!rasters.some(Boolean)) throw failure('NO_MSI_DATA', '5-HT・DA・NE・D4-5-HTの生信号が登録されていません。', projectId);
@@ -185,7 +190,7 @@
     const roiSection = { ...bounds, measuredCount: x.length, rois: buildRois(project, bounds, measured, rasters), source: { ...source,
       statistic: 'Measured pixel count is the union of finite raw values across the four displayed molecule channels inside the effective ROI. Cortical layers use outer boundary minus inner boundary; overlapping polygons count once.',
       roiRuleVersion: global.MSIRaster.ROI_LAYER_RULE_VERSION } };
-    return { project, loadedAt, msiValues: { version: 1, molecules: MOLECULES, sections: { [pair.section]: section } },
+    return { project, loadedAt, nativeByBlob, moleculeKeys, msiValues: { version: 1, molecules: MOLECULES, sections: { [pair.section]: section } },
       roiData: { version: 1, sections: { [pair.section]: roiSection } } };
   }
   global.MsiStProject = Object.freeze({ load, layerSources, layerRows });
