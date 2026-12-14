@@ -131,6 +131,7 @@
   function entry(id,g){
     if(!g)return null;
     if(rawMap && isExtra(id))return expressionCache.get(mapKey(id,g))||{status:'unavailable'};
+    if(extras[id]?.rawOnly?.includes(g))return {status:'unavailable'};
     if(availableSets[id]&&!availableSets[id].has(g))return {status:'unavailable'};return expressionCache.get(key(id,g))||{status:'idle'};}
   function makeReady(values){
     let max=0,min=Infinity,sum=0,positive=0,measured=0;
@@ -459,6 +460,7 @@
         : '別個体の近い断面を比較します。座標登録なし。自動対応は '+pair.autoAreas.join('・')+' のみ。';
       const conflicts=s?.quarantine?.length;
       note.textContent=noteText+(conflicts?' 由来が重なる'+conflicts+'座標を除外しました。':'')+
+        (extras[id]?.rawOnly?.length?' '+extras[id].rawOnly.join('、')+'は皮質下のみ収録しています。':'')+
         (s?' '+checked+' 未検証の値はNAです。':' STデータを確認中…');
       $('mx-st-coverage').textContent=s?s.sources.map(a=>a.label+' '+a.n.toLocaleString()+' bin').join(' ・ '):'ST領域注釈を準備中…';
       $('mx-st-data-note').textContent=rawMap
@@ -551,7 +553,7 @@
       const payload=JSON.parse(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
       annotations=payload.annotations.genes;annotationMetadata=payload.annotations.metadata;curated=payload.curated.genes||payload.curated;goJapanese=payload.goJapanese;
       catalogs=payload.catalogs;
-      for(const [id,ref] of Object.entries(extras))if(isExtra(id))catalogs[id]=ref.genes;
+      for(const [id,ref] of Object.entries(extras))if(isExtra(id))catalogs[id]=[...ref.genes,...(ref.rawOnly||[])];
       // T462 is one map. Its three public sources share coordinates and RNA count units.
       // Its local catalog must never be replaced by the cortex-only upstream schema.
       unifiedSt=window.MsiStData.create(window.MSI_ST_T462);

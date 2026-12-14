@@ -1,19 +1,26 @@
 """Build the six anatomical references or the additional review sections. No MSI data is read.
 
-Python 3.11+ (standard library for packing, see the two extraction scripts
+Python 3.11+ (standard library for packing, see the extraction scripts
 for their dependencies). Run from the repository root with public sources:
 
     python scripts/pack-st-six.py --api-dir /tmp/six --download-only
+    python scripts/pack-st-six.py --review --api-dir /tmp/six --download-only
     python scripts/verify-st-cortex.py --api-dir /tmp/six --cache-dir /tmp/cortex \
         --h5ad-dir /tmp/h5ad --output /tmp/six --download
     python scripts/extract-st-deep.py --deep MCCSTA_T462_integrated_package.zip \
         --rds obj_Thalamus.rds --out-dir /tmp/six
+    python scripts/extract-st-thalamus-ranges.py --deep MCCSTA_T462_integrated_package.zip \
+        --ranges obj_Thalamus.rds --out-dir /tmp/six
+    python scripts/extract-striatum.py --deep MCCSTA_T462_integrated_package.zip \
+        --rds obj_Striatum.rds --out-dir /tmp/six
     python scripts/pack-st-six.py --cortex MCCSTA_full_audit_and_extracted_data_20261117.zip \
         --deep MCCSTA_T462_integrated_package.zip --api-dir /tmp/six
 
-Use --review for both download and packing of the 11 review sections.
+Repeat the final command with --review for the 11 additional sections.
+Use extract-st-deep-full.py as an alternative to the three range readers
+when processing the complete, digest-verified RDS files.
 The viewer response hashes identify display panels, not raw expression
-files. Only the four independently verified source panels carry rawCounts.
+files. Only independently verified source panels carry rawCounts.
 Bin IDs use section_x_y (derived for cortex, audited for subcortex).
 """
 import argparse
@@ -74,10 +81,30 @@ VIEWER_SHA256 = {
 # Hashes cover canonical JSON exports including ordered bin IDs and QC.
 # The cortical files additionally describe the extent of H5AD verification.
 PANEL_SHA256 = {
+    ('T421', 'Cortex'): '999159c80cf2f9af81a5c3245e737210421699662508212345a3273992ec8456',
+    ('T423', 'Cortex'): 'c816876696abbe4a46f990bcd79386d9f73a8aa4c9f03092c31c63bea9725fbd',
+    ('T425', 'Cortex'): '8a145eb5baff61bce8a377de8c10af5f9a8c68134ac8090a8b5695541a4669e4',
+    ('T499', 'Cortex'): 'a529564ab8d3e04b29d0cbae4c96f9deea096dfdbba280ccbab035761e448da4',
     ('T506', 'Cortex'): 'bdd35f28fa668d95b537c27a7c7e2f2dd6717b8f784c9e9cc11b9f6703f3fa31',
     ('T511', 'Cortex'): 'c46ab6a209da84bc93cb728524070585f174771ceeb74d21eb717a6c2f4e3962',
+    ('T432', 'Striatum'): '494225750cb60649965424876fdadde86e5843a9e62ea65f44f6b26191be0e08',
+    ('T450', 'Striatum'): 'a68c7456bc582e720def3673938c6aa970a34b46bb5bf6b6bf1ea1b79dd688d1',
+    ('T451', 'Striatum'): 'dd94aaa57b5ddbe3de8b23e9f35bcc808b448840f06dab2c5d96838bd8ae2a1d',
+    ('T452', 'Striatum'): '54d6dbcf49ebd5886061ed5e8448fd452e7bc9e0185807965a95dfec2054d0c2',
+    ('T454', 'Striatum'): '33384f85634653f22a5afb4309b11562ecc56954b7cfe3a042439a71dfb20fe2',
+    ('T460', 'Striatum'): '0c233029aa5e2c38c0247e5837ab3de31ef20fd22aa891c8da4defeceff1a2c3',
+    ('T468', 'Striatum'): '769bdd0380b0d93af1004c92d4db1d6bd81798575b11c460a9c156878c708880',
+    ('T469', 'Striatum'): '5d26eeb130896d8f4bc61ead67878d21c25349ec80ba37479731fef5d875d83d',
+    ('T470', 'Striatum'): '14115cf1315e7878c2959d51981b1ac0ee2643a5414a4d777ff853a73eef25fa',
+    ('T474', 'Striatum'): '8f460a59e089e688a4e7cce4a3659bed59d998a8e5bb141160b6b19206adb743',
+    ('T450', 'Thalamus'): 'f47daaec76fe8a8f80d2181b53f705bbb4056b9be4c4207a50dbf84d9f85518e',
     ('T451', 'Thalamus'): 'c644e577b0b52d002f42597ff7aef3ea0944938ae699dea003b375560f42cab9',
+    ('T452', 'Thalamus'): 'df6b2b5c4a6ce0d0ccc2e572afe68e27f9b873e938d4f84e0852831366b1e742',
     ('T454', 'Thalamus'): '7cd8872bf1006dfbe24b2ae2e4b66ffca4d670c0763884604e5039a174ae53fc',
+    ('T460', 'Thalamus'): 'fea874640e4c1d31ad2636c9b40e17537738046dd1b5828dfeefc64dd3c9fd54',
+    ('T470', 'Thalamus'): 'eda6b3dc0a2ad11a44f66765d17be213a1030ed9a00b2e9833d2339ea074d8ef',
+    ('T471', 'Thalamus'): '84fbee9352be68db8f983a77b3253f1418854e9fd58010bc05e35a9a85013374',
+    ('T474', 'Thalamus'): '1875496be1519ffbd0854ddf473b28aa16e4af951a545bd5ddf26c8a378515bb',
 }
 SOURCES = {
     'Cortex': ('皮質', 'observations/MCCSTA_Bin200_all_sections_observations.csv.gz',
@@ -201,25 +228,38 @@ def attach_panel(source, sid, bins, display, directory):
     panel = json.loads((directory / f'{sid}-{name}.json').read_bytes())
     if sha(encode(panel, sort_keys=True)) != expected:
         raise ValueError(f'{sid} {name}: unexpected panel revision')
+    # Authenticate the original unfiltered IDs and library QC first. Masks
+    # apply to retained bins only, including for a source with collisions.
+    full_ids = [f'{sid}_{r[0]}_{r[1]}' for r in bins]
+    panel_genes = display_genes(sid) if name == 'Cortex' else GENES
     if (panel['section'] != sid or panel['id'] != name
-            or panel['binIds'] != source['binIds'] or panel['nCounts'] != source['nCounts']
-            or panel['nFeatures'] != [b[5] for b in bins] or set(panel['genes']) != set(GENES)):
+            or panel['binIds'] != full_ids or panel['nCounts'] != [b[4] for b in bins]
+            or panel['nFeatures'] != [b[5] for b in bins] or set(panel['genes']) != set(panel_genes)):
         raise ValueError(f'{sid} {name}: mismatched panel bins, QC or genes')
-    counts = {gene: panel['genes'][gene] for gene in GENES}
+    counts = {gene: panel['genes'][gene] for gene in panel_genes}
     for row, column in zip(bins, zip(*counts.values(), strict=True), strict=True):
         if any(type(v) is not int or v < 0 for v in column):
             raise ValueError(f'{sid} {name}: expected non-negative integer RNA counts')
         if sum(column) > row[4] or sum(v > 0 for v in column) > row[5]:
             raise ValueError(f'{sid} {name}: gene panel exceeds library totals')
+    if full_ids != source['binIds']:
+        positions = {k: i for i, k in enumerate(full_ids)}
+        keep = [positions[key] for key in source['binIds']]
+        if source['nCounts'] != [bins[i][4] for i in keep]:
+            raise ValueError(f'{sid} {name}: filtered library mismatch')
+        counts = {gene: [vector[i] for i in keep] for gene, vector in counts.items()}
+    # Retain a deep measurement even if the cortical assay lacks that gene.
     if name == 'Cortex':
-        if any(counts[g] != display[g][:len(bins)] for g in GENES):
+        if any(counts[g] != display[g][:source['n']] for g in counts):
             raise ValueError(f'{sid}: cortical display and verified RNA counts differ')
         for key in ('h5adUrl', 'sampleBins', 'nGenes', 'matrixSha256', 'h5adSampleSha256'):
             source[key] = panel[key]
         verified = ('Viewer全遺伝子の総カウント・検出数を全binでH5ADと照合。'
                     f'Xの全遺伝子値は先頭{panel["sampleBins"]}/{len(bins)} binで照合。')
     else:
-        verified = 'RDSのRNA countsを抽出。対象視床の全binでID・総カウント・検出数を照合。'
+        verified = f'RDSのRNA countsを抽出。対象{source["label"]}の全binでID・総カウント・検出数を照合。'
+        if len(full_ids) != source['n']:
+            verified += f'重複座標の{len(full_ids)-source["n"]}件を除外。'
     source.update(rawCounts=counts, rawGenes=list(counts), sha256=expected,
                   sha256Scope='検証済みパネルJSON（キー順で正規化、bin ID・QCを含む）',
                   url=panel['sourceUrl'], verifiedBy=verified)
@@ -252,6 +292,7 @@ def pack(sid, by_source, response, directory):
     if sha(encode(data, sort_keys=True)) != VIEWER_SHA256[sid]:
         raise ValueError(f'{sid}: unexpected viewer revision')
     genes = read_viewer(sid, data, by_source['Cortex'], sum(expected))
+    original = by_source
     quarantine = isolate_conflicts(sid, by_source)
     if quarantine:
         blocked = {(q['x'], q['y']) for q in quarantine}
@@ -274,7 +315,7 @@ def pack(sid, by_source, response, directory):
     if len({row[:2] for row in rows}) != n:
         raise ValueError(f'{sid}: unresolved duplicate coordinates across sources')
     for source in sources:
-        attach_panel(source, sid, by_source[source['id']], genes, directory)
+        attach_panel(source, sid, original[source['id']], genes, directory)
     return dict(id=sid, n=n, **(dict(quarantine=quarantine) if sid in REVIEW_BINS else {}),
                 x=[r[0] for r in rows], y=[r[1] for r in rows],
                 region=categorical([r[2] for r in rows]), layer=categorical([r[3] for r in rows]),
@@ -317,6 +358,10 @@ def main():
         assets[filename] = blob
         manifest[sid] = dict(file=filename, bytes=len(blob), sha256=sha(blob),
                              n=packed['n'], genes=list(packed['genes']))
+        raw_only = sorted({g for src in packed['sources'] for g in src.get('rawGenes', [])}
+                          - set(packed['genes']))
+        if raw_only:
+            manifest[sid]['rawOnly'] = raw_only
         if args.review:
             manifest[sid]['quarantined'] = len(packed['quarantine'])
         print(sid, packed['n'], 'bins,', len(packed['genes']), 'display genes,', len(blob), 'bytes')

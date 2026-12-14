@@ -66,14 +66,13 @@ test('rapid switching and corrupt payloads cannot mix pairs, layer summaries or 
   assert.equal(await rows.count(),3);
   assert.match(await rows.first().innerText(),/761/);
   assert.match(await rows.last().innerText(),/1,121/);
-  assert.match(await rows.first().innerText(),/NA/);
-  assert.match(await rows.last().innerText(),/2\/2/);
+  for(const row of await rows.all()) assert.match(await row.innerText(),/2\/2 遺伝子/);
   await page.locator('#rc-auto-close').click();
   await page.locator('#mx-st-mode').selectOption('gene');
   assert.equal(await page.locator('#mx-map-source').inputValue(),'raw');
-  assert.match(await page.locator('#mx-st-availability').innerText(),/10,005/);
+  assert.match(await page.locator('#mx-st-availability').innerText(),/対象外.*8,165.*収録された2,961/);
   await page.locator('#mx-map-source').selectOption('viewer');
-  assert.match(await page.locator('#mx-st-availability').innerText(),/2,961/);
+  assert.match(await page.locator('#mx-st-availability').innerText(),/対象外.*2,961.*収録された8,165/);
   const select=page.locator('#mx-pair-select');
   await select.selectOption('T460');
   await page.locator('#mx-pair-status').waitFor();

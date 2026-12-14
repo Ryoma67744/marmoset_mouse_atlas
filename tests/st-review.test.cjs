@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const XLSX = require('xlsx');
+const JSZip = require('jszip');
 const { startBrowserHarness, seedViewerProject } = require('./browser-harness.cjs');
 
 async function setup(t) {
@@ -129,5 +132,69 @@ test('T471 keeps conditional matches opt-in and isolates deferred ROIs and saved
   await page.locator('#rc-load').click();
   await page.locator('#rc-results').waitFor();
   assert.deepEqual(await groups(), ['rall', 'Tha']);
+  assert.deepEqual(errors, []);
+});
+
+test('T452 Excel and CSV preserve conditional Cd/Pu counts after excluding seven ambiguous coordinates', async t => {
+  const { page, context, baseURL, errors } = await setup(t);
+  for (const [file, path] of [['xlsx.full.min.js', 'xlsx/dist/xlsx.full.min.js'], ['jszip.min.js', 'jszip/dist/jszip.min.js']]) {
+    await context.route('**/' + file, route => route.fulfill({ path: require.resolve(path), contentType: 'application/javascript' }));
+  }
+  await page.goto(baseURL + '/comparison/index.html?st=T452');
+  await page.locator('#rc-run:enabled').waitFor();
+  await page.locator('#rc-auto').click();
+  const rows = page.locator('#rc-auto-table tbody tr');
+  assert.equal(await rows.count(), 2);
+  assert.equal(await rows.locator('input:checked').count(), 0);
+  for (const area of ['Cd', 'Pu']) await page.getByRole('checkbox', { name: area + ' を追加', exact: true }).check();
+  await page.locator('#rc-auto-add').click();
+  await page.locator('#rc-run').click();
+  await page.locator('#rc-results').waitFor();
+  async function download(format) {
+    const pending = page.waitForEvent('download');
+    await page.locator('#rc-' + format).click();
+    const file = await pending;
+    assert.equal(await file.failure(), null);
+    return fs.readFile(await file.path());
+  }
+  const book = XLSX.read(await download('xlsx'), { type: 'buffer' });
+  const zip = await JSZip.loadAsync(await download('csv'), { checkCRC32: true });
+  async function csv(name) {
+    const bytes = await zip.file(name + '.csv').async('nodebuffer');
+    const file = XLSX.read(bytes, { type: 'buffer', raw: true });
+    return file.Sheets[file.SheetNames[0]];
+  }
+  // Independently computed in Python from the RDS panel and original region
+  // metadata, omitting three Cd and four Pu overlaps before averaging CP10k.
+  const expected = [
+    ['Cd', 'HTR2A', 507, 88, 0.30365338948367754],
+    ['Cd', 'HTR1B', 507, 49, 0.13215976879029276],
+    ['Pu', 'HTR2A', 795, 93, 0.2293930100708987],
+    ['Pu', 'HTR1B', 795, 50, 0.10559478145596406]
+  ];
+  for (const sheets of [
+    [book.Sheets['対応表'], book.Sheets.ST, book.Sheets['条件']],
+    [await csv('02_scopes'), await csv('04_ST'), await csv('06_settings')]
+  ]) {
+    const [scopes, st, settings] = sheets.map(sheet => XLSX.utils.sheet_to_json(sheet));
+    const setting = key => JSON.parse(settings.find(s => s.key === key).value_json);
+    assert.equal(setting('quarantined_coordinates'), 7);
+    assert.equal(setting('adoption'), 'conditional');
+    assert.deepEqual(setting('suggested_areas'), ['Cd', 'Pu']);
+    assert.equal(scopes.length, 2);
+    assert.equal(st.length, expected.length);
+    for (const [area, gene, eligible, detected, mean] of expected) {
+      const scope = scopes.find(row => row.st_area === area);
+      assert.equal(scope.pair_type, '条件付き');
+      assert.equal(scope.msi_section, 'Cor_12_2');
+      assert.equal(Number(scope.selected_bins), eligible);
+      const row = st.find(r => r.scope_id === scope.scope_id && r.gene === gene);
+      assert.equal(row.st_section, 'T452');
+      assert.equal(Number(row.eligible_bins), eligible);
+      assert.equal(Number(row.detected_bins), detected);
+      assert.ok(Math.abs(Number(row.mean_cp10k) - mean) < 1e-10);
+      assert.ok(Math.abs(Number(row.detection_pct) - 100 * detected / eligible) < 1e-10);
+    }
+  }
   assert.deepEqual(errors, []);
 });

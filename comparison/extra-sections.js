@@ -22,6 +22,9 @@
     let offset = 0;
     check(Array.isArray(s.sources) && s.sources[0]?.id === 'Cortex');
     check(s.genes && Object.keys(s.genes).length === ref.genes.length && new Set(ref.genes).size === ref.genes.length);
+    const rawOnly = ref.rawOnly || [];
+    check(Array.isArray(rawOnly) && new Set(rawOnly).size === rawOnly.length &&
+      rawOnly.every(g => typeof g === 'string' && !ref.genes.includes(g)));
     for (const gene of ref.genes) {
       const v = s.genes[gene];
       check(column(v) && v.every(x => x === null || (Number.isFinite(x) && x >= 0)) && v.some(x => x !== null));
@@ -37,21 +40,25 @@
       check(source.binIds.every((value,i) => value === id+'_'+s.x[offset+i]+'_'+s.y[offset+i]));
       if (source.rawGenes || source.rawCounts) {
         check(Array.isArray(source.rawGenes) && validHash(source.sha256) && source.rawCounts &&
-          new Set(source.rawGenes).size === Object.keys(source.rawCounts).length);
+          source.rawGenes.length > 0 && new Set(source.rawGenes).size === source.rawGenes.length &&
+          source.rawGenes.length === Object.keys(source.rawCounts).length);
+        const sums = new Float64Array(source.n);
         for (const gene of source.rawGenes) {
-          check(ref.genes.includes(gene) && source.rawCounts[gene]?.length === source.n);
+          check((ref.genes.includes(gene) || rawOnly.includes(gene)) && source.rawCounts[gene]?.length === source.n);
           const values = verifiedCounts[gene] ||= Array(s.n).fill(null);
           source.nCounts.forEach((total, i) => {
             const v = source.rawCounts[gene][i];
             if (source.id === 'Cortex') check(v === s.genes[gene][offset + i]);
-            check(Number.isSafeInteger(v) && v >= 0 && v <= total);
+            check(Number.isSafeInteger(v) && v >= 0);
+            sums[i] += v;
+            check(sums[i] <= total);
             values[offset + i] = v;
           });
         }
       }
       offset += source.n;
     }
-    check(offset === s.n);
+    check(offset === s.n && rawOnly.every(g => Array.isArray(verifiedCounts[g])));
     // Conflicting source records belong to the audit trail only. No point
     // in this list may participate even in a freehand or whole-section ROI.
     if (ref.quarantined !== undefined || s.quarantine !== undefined) {
