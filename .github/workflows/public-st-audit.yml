@@ -1,55 +1,65 @@
-name: Check selected public RNA columns
+name: Verify T499 public H5AD sample and metadata
 on:
   push:
     branches: [codex/st-public-rna-audit]
 permissions:
   contents: read
 jobs:
-  ranges:
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - {"tissue":"Striatum","start":430,"offsets":"430 432 246 452"}
-          - {"tissue":"Striatum","start":226,"offsets":"226 228 230 232"}
-          - {"tissue":"Striatum","start":426,"offsets":"426 428 450 462"}
-          - {"tissue":"Thalamus","start":0,"offsets":"0 2 4 6"}
-          - {"tissue":"Thalamus","start":8,"offsets":"8 10 12 14"}
-          - {"tissue":"Thalamus","start":252,"offsets":"252 254 256 258"}
-          - {"tissue":"Thalamus","start":16,"offsets":"16 18 20 22"}
-          - {"tissue":"Striatum","start":0,"offsets":"0 2 4 6"}
-          - {"tissue":"Striatum","start":8,"offsets":"8 10 342 344"}
-          - {"tissue":"Striatum","start":316,"offsets":"316 318 320 322"}
-          - {"tissue":"Striatum","start":324,"offsets":"324 464 466 468"}
-          - {"tissue":"Striatum","start":340,"offsets":"340 346 470 472"}
-          - {"tissue":"Thalamus","start":190,"offsets":"190 192 194 196"}
-          - {"tissue":"Thalamus","start":198,"offsets":"198 200 202 204"}
-          - {"tissue":"Thalamus","start":206,"offsets":"206 208 210 212"}
-          - {"tissue":"Thalamus","start":214,"offsets":"214 216 218 220"}
-          - {"tissue":"Thalamus","start":222,"offsets":"222 224 226 228"}
-          - {"tissue":"Thalamus","start":314,"offsets":"314 316 318 320"}
-          - {"tissue":"Thalamus","start":322,"offsets":"322 324 326 328"}
-          - {"tissue":"Thalamus","start":330,"offsets":"330 332 334 312"}
-
+  source-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 13
+    timeout-minutes: 14
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-      - name: Verify content ranges and the public CNGB object revision
-        env:
-          RDS: ${{ matrix.tissue }}
-          OFFSETS: ${{ matrix.offsets }}
-          DURATION: '630'
-        run: python scripts/verify-slices.py "$RDS" $OFFSETS
+      - name: Validate original T499 H5AD ranges, schema, coordinates and the first 10 rows
+        run: |
+          python -m pip install numpy h5py
+          python - <<'PY'
+          import hashlib, subprocess
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          import h5py, numpy as np
+          url = 'https://dbftp.genomics.cn/pub/SciRAID/stomics/STDS0000395/T499.h5ad'
+          n = 545278992
+          out = Path('checked')
+          out.mkdir()
+          unit = 1 << 20
+          def get(pair):
+              start, stop = pair
+              name = f'{start}_{stop-start}'
+              end = stop - 1
+              subprocess.run(['curl', '-fLsS', '--max-time','185', '--retry', '2', '--retry-all-errors',
+                  '-r',f'{start}-{end}','-D',name+'.hdr','--max-filesize',str(stop-start),'-o',name,url], check=True)
+              data=Path(name).read_bytes()
+              assert f'content-range: bytes {start}-{end}/{n}' in Path(name+'.hdr').read_text().lower()
+              assert len(data) == stop-start
+              digest=hashlib.sha256(data).hexdigest()
+              if not start:
+                  assert digest=='3143f10c2b6b1fa4eeef430186e6bcd04fb261a858c87217ee29e45a8d41c731'
+              print(name,digest,flush=True)
+              (out/name).write_bytes(data)
+              return start, data
+          parts = [(0,unit),(344*unit,345*unit), (n-4*unit,n-2*unit),(n-2*unit,n)]
+          with ThreadPoolExecutor(4) as pool, open('T499.h5ad','wb') as f:
+              f.truncate(n)
+              for start,data in pool.map(get,parts):
+                  f.seek(start)
+                  f.write(data)
+          with h5py.File('T499.h5ad','r') as f:
+              x=f['X']
+              idx=x['indices']
+              assert tuple(x.attrs['shape'])==(7768,30645) and len(idx)==45128512
+              assert len(f['obs/_index'])==7768 and len(f['var/_index'])==30645
+              p=x['indptr'][:]
+              assert np.array_equal(np.diff(p),f['obs/nFeature_RNA'][:])
+              for k in range(10):
+                  a,b=map(int,p[k:k+2])
+                  assert x['data'].id.get_offset()+b*x['data'].dtype.itemsize <= unit
+                  assert 344*unit <= idx.id.get_offset() and idx.id.get_offset()+b*idx.dtype.itemsize <= 345*unit
+                  assert x['data'][a:b].sum()==f['obs/nCounts_RNA'][k]
+                  assert np.all(np.diff(idx[a:b].astype('i8'))>0)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          path: rds/
-          name: ${{ matrix.tissue }}-${{ matrix.start }}
-          compression-level: 0
+          path: checked/
+          name: public-T499-audited-ranges
           retention-days: 1
