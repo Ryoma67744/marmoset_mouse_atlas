@@ -35,7 +35,7 @@ test('offline build bundles local dependencies, licenses, workers and no workspa
   const summaryPath = 'app/comparison/data/layer-analysis/';
   require('node:vm').runInNewContext(entries.get('app/comparison/extra-manifest.js').toString(), stScope);
   const extra = Object.values(stScope.window.MSI_ST_EXTRA);
-  assert.equal(extra.length, 6);
+  assert.equal(extra.length, 17);
   for (const ref of extra) {
     const bytes = entries.get(summaryPath + ref.file);
     assert.equal(bytes.length, ref.bytes);

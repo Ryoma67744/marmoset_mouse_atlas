@@ -4,6 +4,33 @@
   const root=document.getElementById('marmoset-st-mock');
   const $=id=>root.querySelector('#'+id);
   const meta=JSON.parse($('mx-section-metadata').textContent);
+  const registry=window.MsiStPairs;
+  // ST resources are shared. UI selections and draft settings belong to the
+  // exact MSI project and must not implicitly switch to a neighboring one.
+  const pairKey=pair=>registry.getPairForSt(pair.st)===pair ? pair.st : pair.st+':'+pair.section;
+  const choices=new Map();
+  const pairGroups=[
+    ['登録・解剖学的参照',[...registry.pairs].sort((a,b)=>a.st.localeCompare(b.st))],
+    ['条件付き',registry.reviewPairs.filter(p=>p.adoption==='conditional')],
+    ['保留',registry.reviewPairs.filter(p=>p.adoption==='deferred')]
+  ];
+  for(const [label,pairs] of pairGroups){
+    const group=element('optgroup');
+    group.label=label+'（'+pairs.length+'）';
+    for(const pair of pairs){
+      const {st,section}=pair;
+      if(pair.reviewLabel && !Object.hasOwn(meta,st)){
+        const url=new URL('https://db.genomics.cn/stomics/api/explore/');
+        url.searchParams.set('q',JSON.stringify({dataset:'MBCSTA_'+st}));
+        meta[st]={st,st_url:url.href};
+      }
+      const option=element('option','',st+'（'+section+'）'+(pair.reviewLabel?' · '+pair.reviewLabel:pair.autoAreas?' · ROI':''));
+      option.value=pairKey(pair);
+      choices.set(option.value,pair);
+      group.append(option);
+    }
+    $('mx-pair-select').append(group);
+  }
   const msiRoiData=JSON.parse($('mx-roi-data').textContent);
   for(const data of Object.values(msiRoiData.sections))for(const roi of data.rois)if(Array.isArray(roi.color))roi.color='rgb('+roi.color.join(',')+')';
   const defaults=['HTR1A','HTR2A','DRD1','SLC17A7','GAD1','CHRM1'];
@@ -26,6 +53,14 @@
     const sources=msiSources();
     return sources.find(source=>source.projectId===msiSourceId)||sources[0];
   }
+  function currentPair(){
+    const source=analysisSource();
+    return registry.getPairForSt(state.section, source.mode==='reference' ? undefined : source.projectId);
+  }
+  function sectionLabel(pair){
+    return pair.reviewLabel ? pair.reviewLabel+(pair.suggestedAreas.length?' · '+pair.suggestedAreas.join('・'):' · 近傍参照')
+      : meta[pair.st].area;
+  }
   function syncLayerPanel(){
     if(!layerPanel)return;
     const source=analysisSource(), roiSection=roiSectionData();
@@ -47,7 +82,7 @@
     if(select.dataset.st!==state.section){
       select.replaceChildren();
       for(const available of sources){
-        const option=element('option','',available.section+(available.mode==='reference'?'（同名層の参照）':'（登録ペア）'));
+        const option=element('option','',available.section+(available.reviewLabel?'（'+available.reviewLabel+'）':available.mode==='reference'?'（同名層の参照）':'（登録ペア）'));
         option.value=available.projectId;select.append(option);
       }
       select.dataset.st=state.section;
@@ -76,11 +111,18 @@
   // GitHub Pages has no local API proxy; retrieve ST from the public endpoint.
   const direct=true;
   const upstream='https://db.genomics.cn/stomics/api/explore/api/';
-  try{const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved){if(meta[saved.section])state.section=saved.section;if(Array.isArray(saved.visible))state.visible=[...new Set(saved.visible.filter(g=>typeof g==='string'&&g.length<200))];if(typeof saved.active==='string')state.active=saved.active;if(['gene','region','layer'].includes(saved.mode))state.mode=saved.mode;}}catch{}
+  try{const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved){if(Object.hasOwn(meta,saved.section)){
+    state.section=saved.section;
+    if(msiSources().some(s=>s.projectId===saved.source))msiSourceId=saved.source;
+  }if(Array.isArray(saved.visible))state.visible=[...new Set(saved.visible.filter(g=>typeof g==='string'&&g.length<200))];if(typeof saved.active==='string')state.active=saved.active;if(['gene','region','layer'].includes(saved.mode))state.mode=saved.mode;}}catch{}
   // An explicit entry link takes priority over the last viewed section.
-  if(window.MSI_ST_ROUTE?.pair)state.section=window.MSI_ST_ROUTE.pair.st;
+  if(window.MSI_ST_ROUTE?.pair){
+    const {pair,reference}=window.MSI_ST_ROUTE;
+    state.section=pair.st;
+    msiSourceId=(reference||pair).projectId;
+  }
   if(isExtra(state.section))state.mode='region';
-  function save(){try{localStorage.setItem(storageKey,JSON.stringify({section:state.section,visible:state.visible,active:state.active,mode:state.mode}));}catch{}}
+  function save(){try{localStorage.setItem(storageKey,JSON.stringify({section:state.section,source:analysisSource().projectId,visible:state.visible,active:state.active,mode:state.mode}));}catch{}}
   function announce(message,error=false){$('mx-status').textContent=message;$('mx-status').classList.toggle('mx-error',error);}
   function refreshUnion(){union=[...new Set(Object.values(catalogs).flat())].sort((a,b)=>a.localeCompare(b,'en'));unionSet=new Set(union);for(const [id,genes] of Object.entries(catalogs))availableSets[id]=new Set(genes);if(ready)buildSearchIndex();}
   const key=(id,g)=>id+'|'+g;
@@ -89,6 +131,7 @@
   function entry(id,g){
     if(!g)return null;
     if(rawMap && isExtra(id))return expressionCache.get(mapKey(id,g))||{status:'unavailable'};
+    if(extras[id]?.rawOnly?.includes(g))return {status:'unavailable'};
     if(availableSets[id]&&!availableSets[id].has(g))return {status:'unavailable'};return expressionCache.get(key(id,g))||{status:'idle'};}
   function makeReady(values){
     let max=0,min=Infinity,sum=0,positive=0,measured=0;
@@ -281,7 +324,7 @@
     }
   }
   $('mx-msi-source').addEventListener('change',event=>{
-    msiSourceId=event.target.value;loadMsiSection();render();
+    switchSource(event.target.value);
   });
   $('mx-msi-reload')?.addEventListener('click',()=>loadMsiSection({force:true}));
   let stHoverFrame=0,stPointer=null,stHovered=null,stPinned=null,stInspectionContext='';
@@ -309,15 +352,30 @@
     for(let i=0;i<s.x.length;i++){const x=ox+(s.x[i]-b[0])*scale,y=oy+(b[3]-s.y[i])*scale;let fill=zero;if(mode==='gene'){if(e?.status==='ready'){if(e.values[i]===null)fill=missing;else if(e.values[i]>0)fill=heat(stRangeFraction(e.values[i],range));}}else fill=categorical(annotation.categories[annotation.values[i]]);if (!mini && roiHighlight) ctx.globalAlpha=roiHighlight.has(i)?1:.12;
       ctx.fillStyle=fill;ctx.fillRect(x-dot/2,y-dot/2,dot,dot);if(mode==='gene'&&e?.status==='ready'&&e.values[i]===null&&!mini){ctx.strokeStyle=hatch;ctx.lineWidth=.6;ctx.beginPath();ctx.moveTo(x-dot/2,y+dot/2);ctx.lineTo(x+dot/2,y-dot/2);ctx.stroke();}if(!mini)points.push([x,y,i]);}ctx.globalAlpha=1;if(!mini){canvas._roiTransform={scale,ox,oy,minX:b[0],maxY:b[3]};
       roiPanel?.redraw();
-      canvas._points=points;canvas._section=s;canvas._context=stContext();canvas._hitRadius=Math.max(dot,scale)/2+.15;canvas.setAttribute('aria-label',meta[s.id].section+'に対応する'+s.id+'、'+(mode==='gene'?g+' '+(e?.status==='ready'?'発現値':'データ未表示'):mode==='layer'?'皮質層':'領域注釈')+'、'+s.x.length+'空間bin。カーソルで注釈、クリックで固定。');if(stPinned)stPinned=points[stPinned[2]];if(stHovered)stHovered=points[stHovered[2]];showStMarker(stHovered||stPinned);if(stHovered)showStTooltip(stHovered);if(stPinned||stHovered)renderStInspection();}}
+      canvas._points=points;canvas._section=s;canvas._context=stContext();canvas._hitRadius=Math.max(dot,scale)/2+.15;canvas.setAttribute('aria-label',analysisSource().section+'と比較する'+s.id+'、'+(mode==='gene'?g+' '+(e?.status==='ready'?'発現値':'データ未表示'):mode==='layer'?'皮質層':'領域注釈')+'、'+s.x.length+'空間bin。カーソルで注釈、クリックで固定。');if(stPinned)stPinned=points[stPinned[2]];if(stHovered)stHovered=points[stHovered[2]];showStMarker(stHovered||stPinned);if(stHovered)showStTooltip(stHovered);if(stPinned||stHovered)renderStInspection();}}
   function scheduleDraw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=>{drawPending=false;if(!ready)return;const s=sections[state.section];draw($('mx-st-canvas'),s,state.active,state.active?state.mode:(state.mode==='gene'?'region':state.mode));root.querySelectorAll('canvas[data-gene]').forEach(c=>draw(c,s,c.dataset.gene,'gene',true));});}
   // A new pair is activated atomically. Until its ST has passed the integrity
   // checks the previous maps, URL, measurements and settings stay together.
-  async function switchSection(id,initial=false){
-    if(!Object.hasOwn(meta,id))return;
+  function switchSource(projectId){
+    if(!msiSources().some(s=>s.projectId===projectId))return;
+    // Invalidate any ST fetch still in flight before changing MSI alone.
+    ++selection;
+    pendingSection='';
+    pairStatus.hidden=true;
+    msiSourceId=projectId;
+    loadMsiSection();render();save();
+  }
+  async function switchSection(keyValue,initial=false){
+    const pair=choices.get(keyValue);
+    if(!pair)return;
+    const id=pair.st;
+    if(!initial && ready && id===state.section){
+      switchSource(pair.projectId);
+      return;
+    }
     const current=++selection;
-    pendingSection=id;
-    $('mx-pair-select').value=id;
+    pendingSection=keyValue;
+    $('mx-pair-select').value=keyValue;
     pairStatus.hidden=true;
     if(isExtra(id) && !sections[id]){
       pairStatus.hidden=false;
@@ -331,9 +389,9 @@
       }catch(error){
         if(current!==selection)return;
         pendingSection='';
-        $('mx-pair-select').value=state.section;
+        $('mx-pair-select').value=pairKey(currentPair());
         const retry=element('button','',id+' を再読込');
-        retry.type='button';retry.onclick=()=>switchSection(id,initial);
+        retry.type='button';retry.onclick=()=>switchSection(keyValue,initial);
         pairStatus.textContent=id+' の読込失敗。'+error.message+(ready?'　表示中は '+state.section+' です。':'　別の切片も選択できます。');
         pairStatus.append(' ',retry);
         return;
@@ -342,7 +400,7 @@
     pendingSection='';
     pairStatus.hidden=true;
     const previous=state.section;
-    if(!initial)msiSourceId='';
+    if(!initial)msiSourceId=pair.projectId;
     state.section=id;state.page=0;
     rawMap=!!Object.keys(sections[id].verifiedCounts||{}).length;
     if(isExtra(id))state.mode='region';
@@ -355,13 +413,30 @@
     if(!initial)save();
     ensureGenes(id);refreshCatalog(id);
     announce(initial?Object.keys(meta).length+'切片・'+union.length.toLocaleString()+'遺伝子を検索できます。':
-      meta[id].section+'と'+id+'に切り替えました。');
+      analysisSource().section+'と'+id+'に切り替えました。');
   }
   function chooseGene(g){state.active=g;state.mode='gene';render();save();ensureGenes(state.section);}
   function toggleGene(g,on){if(on&&!state.visible.includes(g))state.visible.push(g);if(!on)state.visible=state.visible.filter(v=>v!==g);if(!state.visible.includes(state.active))state.active=state.visible[0]||null;if(on){state.active=g;state.mode='gene';}if(!state.active&&state.mode==='gene')state.mode='region';render();save();ensureGenes(state.section);announce(g+(on?'を追加しました。':'を非表示にしました。'));}
   function resultGenes(){let list=state.scope==='union'?union:state.scope==='selected'?state.visible:state.scope==='recommended'?defaults:(catalogs[state.section]||[]);const q=state.search.trim().toUpperCase();if(q){const tokens=q.toLowerCase().split(/\s+/);list=list.filter(g=>tokens.every(token=>(searchIndex.get(g)||g.toLowerCase()).includes(token)));list=[...list].sort((a,b)=>{const x=a.toUpperCase(),y=b.toUpperCase();return (x===q?0:x.startsWith(q)?1:tokens.every(t=>(primarySearchIndex.get(a)||'').includes(t))?2:3)-(y===q?0:y.startsWith(q)?1:tokens.every(t=>(primarySearchIndex.get(b)||'').includes(t))?2:3)||a.localeCompare(b,'en');});}else{const chosen=new Set(defaults);list=[...list].sort((a,b)=>(chosen.has(b)?1:0)-(chosen.has(a)?1:0)||a.localeCompare(b,'en'));}return list;}
   function renderLibrary(){const list=$('mx-library-list');list.replaceChildren();if(!ready)return;const found=resultGenes(),pages=Math.max(1,Math.ceil(found.length/pageSize));state.page=Math.min(state.page,pages-1);const offset=state.page*pageSize;for(const g of found.slice(offset,offset+pageSize)){const row=element('div','mx-library-result'),label=element('label','mx-library-item');const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=state.visible.includes(g);checkbox.setAttribute('aria-label',g+'を表示');checkbox.addEventListener('change',()=>toggleGene(g,checkbox.checked));const span=element('span'),strong=element('strong','',g);span.append(strong,document.createTextNode(shortDescription(g)));label.append(checkbox,span);const description=element('p','mx-result-description',curated[g]?curated[g].description:roleDescription(g));const availability=availableSets[state.section].has(g)?'この切片に収録':'この切片では未収録';const status=element('p','mx-result-status',availability+' · '+annotationType(g)+(curated[g]?' · 一般的機能（ヒト参照）':''));if(!availableSets[state.section].has(g))row.classList.add('mx-unavailable');const details=element('details');details.append(element('summary','','正式名・別名・出典'));appendAnnotationDetails(details,g,{compact:true});row.append(label,description,status,details);list.append(row);}if(!found.length){const p=element('p','mx-empty',state.scope==='current'?'この切片には見つかりません。「全登録切片」でも検索できます。':'該当する遺伝子は見つかりません。');list.append(p);}$('mx-result-count').textContent=found.length?(offset+1).toLocaleString()+'–'+Math.min(offset+pageSize,found.length).toLocaleString()+' / '+found.length.toLocaleString()+'件':'0件';$('mx-prev-page').disabled=state.page===0;$('mx-next-page').disabled=state.page>=pages-1;$('mx-library-help').textContent='この切片：'+catalogs[state.section].length.toLocaleString()+'遺伝子 · 全登録切片の和集合：'+union.length.toLocaleString()+'遺伝子。遺伝子名・正式名・別名・日本語の役割や機能で検索できます。注釈未対応の遺伝子も検索対象です。';}
-  function renderMappings(){const list=$('mx-mapping-list');list.replaceChildren();for(const m of Object.values(meta)){const button=document.createElement('button');button.type='button';button.className='mx-map-button';button.setAttribute('aria-pressed',String(m.st===state.section));const strong=document.createElement('strong'),small=document.createElement('small');strong.textContent=m.st+'（'+m.section+'）';small.textContent=m.area+' · '+(catalogs[m.st]?.length?.toLocaleString()||'—')+'遺伝子';button.append(strong,small);button.addEventListener('click',()=>switchSection(m.st));list.append(button);}}
+  function renderMappings(){
+    if(!state.mappings)return;
+    const list=$('mx-mapping-list'), active=currentPair();
+    list.replaceChildren();
+    for(const [label,pairs] of pairGroups){
+      list.append(element('strong','mx-group-label',label+'（'+pairs.length+'）'));
+      for(const pair of pairs){
+        const button=element('button','mx-map-button');
+        button.type='button';
+        button.setAttribute('aria-pressed',String(pair===active));
+        if(pair.reviewNote)button.title=pair.reviewNote;
+        button.append(element('strong','',pair.st+'（'+pair.section+'）'),
+          element('small','',sectionLabel(pair)+' · '+(catalogs[pair.st]?.length?.toLocaleString()||'—')+'遺伝子'));
+        button.addEventListener('click',()=>switchSection(pairKey(pair)));
+        list.append(button);
+      }
+    }
+  }
   function statusText(e){return e?.status==='ready'?(e.positive===0?'収録binはすべて0':e.percent+'% >0')+(e.missing?' · 一部未収録':''):e?.status==='unavailable'?'この切片では未収録':e?.status==='error'?'取得失敗':e?.status==='loading'?'読み込み中':'未取得';}
   $('mx-map-source').addEventListener('change',e=>{
     rawMap=e.target.value==='raw';
@@ -377,11 +452,16 @@
     $('rc-normal').disabled=extra;
     $('rc-normal').title=extra?'この切片はROI比較で層を選択できます。全遺伝子の層別表は未収録です。':'';
     if(extra){
-      const pair=window.MsiStPairs.getPairForSt(id);
+      const pair=currentPair();
       const rawLabels=verified.map(a=>a.label).join('・');
       const checked=verified.length?'原カウントで集計できる範囲は'+rawLabels+'です。':'STの定量はまだ利用できません。';
-      note.textContent='別個体の近い断面を比較します。座標登録なし。自動対応は '+pair.autoAreas.join('・')+' のみ。'+
-        (s?checked+' 未検証の値はNAです。':'STデータを確認中…');
+      const noteText=pair.reviewLabel
+        ? pair.reviewLabel+'　'+pair.reviewNote+(pair.suggestedAreas.length?' 候補は手動で選択します。':' MSIを自動対応しません。')
+        : '別個体の近い断面を比較します。座標登録なし。自動対応は '+pair.autoAreas.join('・')+' のみ。';
+      const conflicts=s?.quarantine?.length;
+      note.textContent=noteText+(conflicts?' 由来が重なる'+conflicts+'座標を除外しました。':'')+
+        (extras[id]?.rawOnly?.length?' '+extras[id].rawOnly.join('、')+'は皮質下のみ収録しています。':'')+
+        (s?' '+checked+' 未検証の値はNAです。':' STデータを確認中…');
       $('mx-st-coverage').textContent=s?s.sources.map(a=>a.label+' '+a.n.toLocaleString()+' bin').join(' ・ '):'ST領域注釈を準備中…';
       $('mx-st-data-note').textContent=rawMap
         ? '発現図は '+rawLabels+' のRNAカウント。'+(verified.some(a=>a.id==='Cortex')
@@ -400,7 +480,7 @@
       :state.mode==='gene'&&entry(state.section,state.active)?.verified?'ST：検証済みRNAカウント · ROI集計はbinごとのCP10k · MSIとの位置合わせ未実施'
       :'ST：公開viewerの皮質データ（正規化未確認） · MSIとの位置合わせ未実施';
   }
-  function render(){renderStCoverage();syncStInspection();renderMsiRois();const m=meta[state.section],s=sections[state.section];$('mx-section-name').textContent=m.st;$('mx-section-context').textContent=m.area+' · Coronal'+(catalogs[m.st]?' · 空間図カタログ '+catalogs[m.st].length.toLocaleString('ja-JP')+' 遺伝子':'');$('mx-pair-select').value=pendingSection||state.section;$('mx-msi-id').textContent=m.section;$('mx-st-id').textContent=m.st;$('mx-atlas-link').href=m.app_url;window.MSI_ST_ROUTE?.update(state.section,msiSourceId);$('mx-st-link').href=m.st_url;$('mx-st-mode').value=state.mode;$('mx-mappings').hidden=!state.mappings;$('mx-mapping-toggle').setAttribute('aria-expanded',String(state.mappings));$('mx-library').hidden=!state.library;$('mx-library-toggle').setAttribute('aria-expanded',String(state.library));$('mx-library-toggle').textContent=state.library?'遺伝子リストを閉じる':(isExtra(state.section)?'＋ 収録遺伝子から追加':'＋ 全遺伝子から追加');$('mx-gene-count').textContent=state.visible.length+'遺伝子';$('mx-set-label').textContent=state.visible.length===defaults.length&&defaults.every(g=>state.visible.includes(g))?'推奨セット':'カスタムセット';$('mx-all-hidden').hidden=state.visible.length>0;
+  function render(){renderStCoverage();syncStInspection();renderMsiRois();const m=meta[state.section],s=sections[state.section];$('mx-section-name').textContent=m.st;$('mx-section-context').textContent=sectionLabel(currentPair())+' · Coronal'+(catalogs[m.st]?' · 空間図カタログ '+catalogs[m.st].length.toLocaleString('ja-JP')+' 遺伝子':'');$('mx-pair-select').value=pendingSection||pairKey(currentPair());$('mx-msi-id').textContent=analysisSource().section;$('mx-st-id').textContent=m.st;window.MSI_ST_ROUTE?.update(state.section,analysisSource().projectId);$('mx-st-link').href=m.st_url;$('mx-st-mode').value=state.mode;$('mx-mappings').hidden=!state.mappings;$('mx-mapping-toggle').setAttribute('aria-expanded',String(state.mappings));$('mx-library').hidden=!state.library;$('mx-library-toggle').setAttribute('aria-expanded',String(state.library));$('mx-library-toggle').textContent=state.library?'遺伝子リストを閉じる':(isExtra(state.section)?'＋ 収録遺伝子から追加':'＋ 全遺伝子から追加');$('mx-gene-count').textContent=state.visible.length+'遺伝子';$('mx-set-label').textContent=state.visible.length===defaults.length&&defaults.every(g=>state.visible.includes(g))?'推奨セット':'カスタムセット';$('mx-all-hidden').hidden=state.visible.length>0;
     const geneMode=state.mode==='gene'&&state.active,e=entry(state.section,state.active);$('mx-st-heading').textContent=geneMode?state.active+(labels[state.active]?' / '+labels[state.active]:''):state.mode==='layer'?'皮質層':'領域注釈';$('mx-legend-wrap').hidden=!geneMode||e?.status!=='ready'||!e.positive;$('mx-overlay').hidden=!geneMode||e?.status==='ready';$('mx-overlay').textContent=e?.status==='unavailable'?'この切片では未収録':e?.status==='error'?'取得できませんでした':'発現データを読み込み中…';$('mx-retry').hidden=!state.visible.some(g=>entry(state.section,g)?.status==='error');if(ready){if(geneMode&&e?.status==='ready'){$('mx-min').textContent=displayNumber(e.min);$('mx-max').textContent=displayNumber(e.max);$('mx-st-stat').textContent=e.positive?'値>0：'+e.percent+'% · '+e.positive.toLocaleString()+'/'+e.measured.toLocaleString()+' 収録bin':'収録された'+e.measured.toLocaleString()+' binはすべて値0';}else if(geneMode)$('mx-st-stat').textContent=statusText(e);else $('mx-st-stat').textContent=s.x.length.toLocaleString()+'空間bin · '+(state.mode==='layer'?s.layer.categories.join(' / '):s.region.categories.length+'領域');}
     const availability=$('mx-st-availability');availability.hidden=!geneMode||e?.status!=='ready'||!e.missing;availability.textContent=e?.missing?'斜線：この発現図の対象外（'+e.missing.toLocaleString()+' bin）。検出率は収録された'+e.measured.toLocaleString()+' binで計算。':'';
     const shelf=$('mx-gene-list');shelf.replaceChildren();for(const g of state.visible){const box=document.createElement('div');box.className='mx-gene'+(state.active===g&&state.mode==='gene'?' is-active':'');const b=document.createElement('button');b.type='button';b.className='mx-gene-select';b.setAttribute('aria-label',g+'を拡大表示');b.setAttribute('aria-pressed',String(state.active===g&&state.mode==='gene'));const strong=document.createElement('strong'),c=document.createElement('canvas');strong.textContent=g;c.dataset.gene=g;c.setAttribute('aria-hidden','true');const short=element('span','mx-gene-short',shortDescription(g));short.title=shortDescription(g);b.append(strong,short,c);b.addEventListener('click',()=>chooseGene(g));const bottom=document.createElement('div');bottom.className='mx-gene-meta';const rate=document.createElement('span');rate.textContent=ready?statusText(entry(state.section,g)):'準備中';const hide=document.createElement('button');hide.type='button';hide.className='mx-hide';hide.textContent='非表示';hide.setAttribute('aria-label',g+'を非表示');hide.addEventListener('click',()=>toggleGene(g,false));bottom.append(rate,hide);box.append(b,bottom);shelf.append(box);}renderGeneInfo();renderLibrary();renderMappings();renderStCategories();renderStControls();renderAnalysisSource();syncLayerPanel();scheduleDraw();}
@@ -447,7 +527,7 @@
   roiPanel=window.RoiPanel.mount({
     highlight,fetchGenes,visible:()=>[...state.visible],redraw:scheduleDraw,
     reset:()=>showLayerRoi(activeLayerRegion),
-    source(id){msiSourceId=id; loadMsiSection();render();},
+    source:switchSource,
     cache(s,panel){
       if(s.atlasExtra||!Object.keys(panel).length)return;
       for(const [gene,values] of Object.entries({...s.genes,...panel})){
@@ -473,7 +553,7 @@
       const payload=JSON.parse(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
       annotations=payload.annotations.genes;annotationMetadata=payload.annotations.metadata;curated=payload.curated.genes||payload.curated;goJapanese=payload.goJapanese;
       catalogs=payload.catalogs;
-      for(const [id,ref] of Object.entries(extras))if(isExtra(id))catalogs[id]=ref.genes;
+      for(const [id,ref] of Object.entries(extras))if(isExtra(id))catalogs[id]=[...ref.genes,...(ref.rawOnly||[])];
       // T462 is one map. Its three public sources share coordinates and RNA count units.
       // Its local catalog must never be replaced by the cortex-only upstream schema.
       unifiedSt=window.MsiStData.create(window.MSI_ST_T462);
@@ -491,7 +571,7 @@
       if(!state.visible.includes(state.active))state.active=state.visible[0]||null;
       if(!state.active&&state.mode==='gene')state.mode='region';
       $('mx-pair-select').disabled=$('mx-mapping-toggle').disabled=false;
-      await switchSection(state.section,true);
+      await switchSection(pairKey(currentPair()),true);
     }catch(e){announce('初期データを読み込めませんでした：'+e.message,true);}
   })();
 })();

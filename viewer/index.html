@@ -591,8 +591,8 @@
             link.setAttribute('aria-disabled', String(!href));
             if (href) {
                 link.href = href;
-                link.title = pair.autoAreas ? '対応するST切片と独立したROIを比較します。' : 'この切片に対応する皮質の層別データを新しいタブで開きます。';
-                status.textContent = pair.section + '（ST ' + pair.st + '）';
+                link.title = pair.reviewLabel ? pair.reviewLabel + 'の参照候補です。' + pair.reviewNote : pair.autoAreas ? '対応するST切片と独立したROIを比較します。' : 'この切片に対応する皮質の層別データを新しいタブで開きます。';
+                status.textContent = pair.section + '（ST ' + pair.st + '）' + (pair.reviewLabel ? ' · ' + pair.reviewLabel : '');
             } else {
                 link.removeAttribute('href');
                 link.title = reason || 'この切片のST対応は未登録です。';

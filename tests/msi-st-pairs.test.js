@@ -104,3 +104,37 @@ test('the selected anatomical reference round-trips independently of the registe
   assert.equal(location.searchParams.has('msiReference'), false);
   assert.equal(registry.resolveQuery(location.search).pair.st, 'T512');
 });
+
+test('shared ST sections resolve by exact project or section, with review status kept separate', () => {
+  assert.equal(registry.allPairs.length, 30);
+  assert.equal(new Set(registry.allPairs.map(p=>p.projectId)).size, 30);
+  assert.equal(new Set(registry.allPairs.map(p=>p.st)).size, 23);
+  assert.equal(registry.reviewPairs.filter(p=>p.adoption==='conditional').length, 7);
+  assert.equal(registry.reviewPairs.filter(p=>p.adoption==='deferred').length, 11);
+  for (const [st, order] of Object.entries({
+    T471:['Cor_8_4','Cor_8_1','Cor_8_2','Cor_8_3'],
+    T432:['Cor_13_5','Cor_13_2','Cor_13_3','Cor_13_4'],
+    T421:['Cor_13_10','Cor_13_11']
+  })) {
+    assert.deepEqual(Array.from(registry.getPairsForSt(st), p=>p.section),order);
+    assert.equal(registry.resolveQuery('?st='+st).pair.section,order[0]);
+    assert.equal(registry.getPairForSt(st, 'unknown'),null);
+    const [a,b] = registry.getPairsForSt(st);
+    for (const q of ['?st='+st+'&st='+st, '?st='+st+'&msiReference=Cor_2_2',
+      '?section='+a.section+'&st='+st+'&project='+b.projectId]) {
+      assert.ok(registry.resolveQuery(q).error);
+    }
+  }
+  for (const pair of registry.reviewPairs) {
+    assert.equal(registry.getPairForSt(pair.st, pair.projectId),pair);
+    assert.equal(registry.resolveQuery('?section='+pair.section).pair,pair);
+    assert.equal(registry.resolveQuery('?project='+pair.projectId+'&st='+pair.st).pair,pair);
+    assert.ok(pair.reviewNote && !pair.autoAreas.length);
+    assert.equal(!!pair.suggestedAreas.length,pair.adoption==='conditional');
+    for (const from of ['viewer','stack3d']) {
+      const url = new URL(registry.comparisonUrl({id:pair.projectId},{from,baseUrl:'https://example.com/atlas/viewer/'}));
+      assert.equal(url.searchParams.get('view'),'roi');
+      assert.equal(registry.resolveQuery(url.search).pair,pair);
+    }
+  }
+});

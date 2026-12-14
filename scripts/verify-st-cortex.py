@@ -1,11 +1,11 @@
-"""Verify cortical Viewer integers for T506 and T511, and export the 97-gene panel.
+"""Verify cortical Viewer integers and export the section's 96- or 97-gene panel.
 
 Python 3.11+, NumPy and h5py. Supply <section>.h5ad from STDS0000395 and the
 <section>-data.json and <section>-schema.json Viewer responses.
 Example, after obtaining the independent panel responses with pack-st-six.py:
 
     python scripts/verify-st-cortex.py --api-dir /tmp/six --cache-dir /tmp/cortex \
-        --h5ad-dir /tmp/h5ad --output /tmp/six --download
+        --h5ad-dir /tmp/h5ad --output /tmp/six --section T506 --section T511 --download
 
 --download retrieves missing Viewer batches sequentially. Omit for offline use.
 The original audit used HDF5 range reads. Only metadata, row pointers and the
@@ -32,6 +32,10 @@ SOURCE = 'https://ftp.cngb.org/pub/SciRAID/stomics/STDS0000395/'
 CHECKS = {
     'T506': (46, 'd6348f2177e43347bd13f336bff3b17b50eb0c63d4e5cf103ede138d7385204d'),
     'T511': (10, 'dafefe3c95c1201e9894a8dd64d463c7ef0ed90626220a77d47b55168675ce43'),
+    'T499': (18, 'fae91b7ecb89b2005a8fa56b9609ed80a7e05d8c2dad3a69091614c047a217d9'),
+    'T421': (10, '55499d94f6abf39776e0fdb484e8b9aedc387595dd2ed860e0ad7cb5fcec3ab1'),
+    'T423': (10, '1a774cae2d0caae1a849bbe7464e6a95342a4eec2aad837b348c890b0e7075be'),
+    'T425': (10, 'e1d42142afb1d1e9d744af6d2347b2b9907124df85ae7e2864357af6ecc84b42'),
 }
 
 
@@ -109,8 +113,9 @@ def verify(args, sid):
     require(digest == PACK['VIEWER_SHA256'][sid], f'{sid}: unexpected panel snapshot')
     schema = json.loads((args.api_dir / f'{sid}-schema.json').read_bytes())
     genes, panel, xy = schema['var'], obj['values'], coordinates(obj)
+    selected = PACK['display_genes'](sid)
     require(schema['id'] == 'MBCSTA_' + sid and len(set(genes)) == len(genes)
-            and all(genes) and set(PACK['GENES']) <= set(genes), f'{sid}: bad catalog')
+            and all(genes) and set(selected) <= set(genes), f'{sid}: bad catalog')
     ids = [f'{sid}_{int(x)}_{int(y)}' for x, y in xy]
     require(len(set(ids)) == len(ids), f'{sid}: duplicate bin IDs')
     with h5py.File(args.h5ad_dir / f'{sid}.h5ad', 'r') as handle:
@@ -134,7 +139,7 @@ def verify(args, sid):
         matrix.update(vector.tobytes())
         counts += vector
         require(np.array_equal(vector[:rows], sample[:, j]), f'{sid} {gene}: H5AD mismatch')
-        if gene in PACK['GENES']:
+        if gene in selected:
             require(panel[gene] == value, f'{sid} {gene}: independent panel mismatch')
             vectors[gene] = vector.tolist()
     np.testing.assert_array_equal(counts, panel['nCounts_RNA'])
@@ -142,7 +147,7 @@ def verify(args, sid):
     require(matrix.hexdigest() == expected, f'{sid}: unexpected full Viewer matrix')
     result = dict(id='Cortex', section=sid, sourceUrl=API + 'data', binIds=ids,
                   nCounts=counts.tolist(), nFeatures=features.tolist(),
-                  genes={g: vectors[g] for g in PACK['GENES']}, h5adUrl=SOURCE + sid + '.h5ad',
+                  genes={g: vectors[g] for g in selected}, h5adUrl=SOURCE + sid + '.h5ad',
                   sampleBins=rows, nGenes=len(genes), matrixSha256=matrix.hexdigest(),
                   h5adSampleSha256=sha(sample.tobytes()), panelSha256=digest,
                   schemaSha256=sha(encode(genes)))
@@ -156,8 +161,10 @@ if __name__ == '__main__':
     for name in ('api-dir', 'h5ad-dir', 'cache-dir', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--download', action='store_true')
+    parser.add_argument('--section', choices=CHECKS, action='append',
+                        help='Select a section to verify. Repeat for several sections.')
     args = parser.parse_args()
     args.cache_dir.mkdir(parents=True, exist_ok=True)
     args.output.mkdir(parents=True, exist_ok=True)
-    for section in CHECKS:
+    for section in args.section or CHECKS:
         verify(args, section)

@@ -1,4 +1,4 @@
-"""Extract verified T451/T454 thalamic RNA counts from STDS0000395 (Python 3.11+, NumPy).
+"""Extract verified T450/T451/T452/T454 thalamic RNA counts from STDS0000395 (Python 3.11+, NumPy).
 
     python scripts/extract-st-deep.py --deep MCCSTA_T462_integrated_package.zip \
         --rds obj_Thalamus.rds --out-dir /tmp/six
@@ -32,7 +32,12 @@ PREFIX = (0, 25165824, '3b5171645ec20f5abe5af28c9b095922a3d15531512e7f1b7ee5dcdc
 MATRIX = (257949696, 14680064, 'fb40ada1f8c7374e65091c80b9566c2d0f5ed2a48f662960fee2d33aeb33083b')
 RESTART = 73385  # byte-aligned dynamic Huffman block within MATRIX
 TOTAL_BYTES = 4163244560
-SECTIONS = {'T451': (586, 1949635, 4397387), 'T454': (1121, 5090761, 13293590)}
+SECTIONS = {
+    'T450': (363, 2153439, 6890973),
+    'T451': (586, 1949635, 4397387),
+    'T452': (846, 3713040, 9696861),
+    'T454': (1121, 5090761, 13293590),
+}
 
 
 def check(ok, message):

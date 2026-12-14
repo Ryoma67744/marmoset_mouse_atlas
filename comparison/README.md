@@ -4,28 +4,54 @@ Open **層別データ** from the Atlas home page, 3D section controls, or indiv
 
 ## Registered pairs
 
-`../lib/msi-st-pairs.js` is the navigation registry: six original and six additional anatomical marmoset coronal pairs, matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
+`../lib/msi-st-pairs.js` is the navigation registry: six original and six anatomical references, plus 18 review choices matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
 
 The query accepts `project`, `section`, `st`, an optional `from=stack3d|viewer`, and `view=roi` to open the ROI tab. T503 normally uses Cor_2_3. Open `comparison/index.html?st=T503&msiReference=Cor_2_2&view=roi` to select the optional nearby reference. A supplied section overrides the last-viewed section saved in this browser. Changing the section updates the URL. Gene selection, range settings, and molecule display settings remain in this browser's local storage. URLs encode the paired section, not an entire analysis session.
 
-### Additional anatomical comparisons in v2.64.0
+### Review choices in v2.65.0
 
-Only the six reviewed pairs below are enabled. They open in **ROI比較**. Their references were selected by anatomical appearance and section order. The specimens are different. The pairing establishes no pointwise correspondence, does not resample data and does not transfer MSI contours. No predicted expression or gene intensity threshold defines the ST masks.
+The section menu and gallery separate 12 accepted choices from 7 conditional and 11 deferred ones. The 18 review choices use 11 public ST packs. `getPairsForSt` lists all MSI choices for a section. With a bare ST ID the defaults are Cor_8_4 for T471, Cor_13_5 for T432 and Cor_13_10 for T421. An explicit project or section resolves the exact pair. The nearby T503 reference retains its original URL format.
+
+Conditional suggestions require an explicit check. Deferred choices open with ST-only regions. A project ID scopes saved comparisons, and exports record the disposition, reason and excluded coordinate count. The 11 review packs have 85,385 retained bins from 85,423 records. We isolate both observations at each conflicting position before creating a map or ROI. The audit block keeps their original sources and counts.
+
+| Section | Conflicting source labels | Positions |
+| --- | --- | --- |
+| T470 | cortical TH and Mgn | 5 |
+| T452 | ReI and Pu, Tha and Cd | 4 and 3 |
+| T450 | GI and Pu | 7 |
+
+The public Viewer supplies cortical display vectors for 97 genes, or 96 on T421 and T469 where cortical HTR3C is unavailable. T469 retains HTR3C for its 180 striatal bins, all measured zeros. Its cortical HTR3C is missing. The manifest lists genes unique to the quantitative panel in `rawOnly`. We check the full coordinate order, annotations, RNA totals and detected feature counts against the source audit before filtering. Only separately verified, source-specific counts enter a quantitative ROI. Each summary reports its measured denominator. All 11 suggested areas on the seven conditional choices support 97 genes after coordinate exclusion.
+
+| ST | Verified sources for ROI summaries |
+| --- | --- |
+| T499, T425, T423, T421 | Cortex (96 genes on T421, 97 on the other three) |
+| T471 | Thalamus |
+| T470, T452, T450 | Thalamus and striatum |
+| T469, T468, T432 | Striatum |
+
+
+### Anatomical comparisons added in v2.64.0, with expanded coverage in v2.65.0
+
+The six anatomical references below have approved comparison areas. They open in **ROI比較**. Their references were selected by anatomical appearance and section order. The specimens are different. The pairing establishes no pointwise correspondence, does not resample data and does not transfer MSI contours. No predicted expression or gene intensity threshold defines the ST masks.
 
 | MSI | ST | Approved automatic ROI and bin counts | Quantitative coverage of approved areas |
 | --- | --- | --- | --- |
 | Cor_1_9 | T511 | V1 2758, V2 3499 | V1 and V2 |
 | Cor_2_1 | T506 | V1 2535, V2 3189 | V1 and V2 |
-| Cor_7_4 | T474 | Tha 637 | None |
-| Cor_9_4 | T460 | Cd 357, Tha 1839 | None |
-| Cor_11_6 | T454 | Cd 761, Pu 1079, Tha 1121 | Tha |
-| Cor_12_4 | T451 | Cd 506, Pu 760 | None |
+| Cor_7_4 | T474 | Tha 637 | Tha |
+| Cor_9_4 | T460 | Cd 357, Tha 1839 | Cd and Tha |
+| Cor_11_6 | T454 | Cd 761, Pu 1079, Tha 1121 | Cd, Pu and Tha |
+| Cor_12_4 | T451 | Cd 506, Pu 760 | Cd and Pu |
 
 **STのROIを自動作成** previews candidates, measured bin counts and eight-connected components. It suggests a saved MSI ROI only when the approved alias is unique and the corresponding mask is available. The exact ST bin set is the union of the selected labels intersected with any layer and optional polygon constraints. Disjoint components and holes are retained. An absent MSI layer leaves a standalone ST selection. Manual groups persist on append. Repeated additions are skipped and the latest unedited batch can be undone. Version 2 settings accept version 1 input after validating section, project and data fingerprints.
 
-The separate compressed packs in `data/layer-analysis/extra-*.json.gz` are fetched only on selection, checked against `extra-manifest.js` and addressed by section, source and bin ID. The 97-gene display panel is independent of source-specific quantitative panels. T506 and T511 have integer Viewer data checked against full H5AD per-bin totals, detected gene counts, index pointers, labels and ordering. X was compared directly for the first 46 and 10 bins respectively. T454 and T451 have thalamic counts from the published RDS. T451 thalamus is available separately, outside the approved pair areas. No striatal counts or T474/T460 thalamic counts are included. Unverified values are excluded, with NA on empty coverage. Each summary documents its denominator. There is no whole-transcriptome layer table for the six new sections.
+The separate compressed packs in `data/layer-analysis/extra-*.json.gz` load on selection. The viewer checks their SHA-256 against `extra-manifest.js` and enforces the section, source and bin order. The 12 approved regions retain the same coordinates and labels. Settings saved for T451, T454, T460 and T474 may require review because their data digests changed. These packs support regional comparisons, with no whole-transcriptome layer table.
 
-For exact commands see `scripts/pack-st-six.py`, `scripts/verify-st-cortex.py` and `scripts/extract-st-deep.py`. The latter verifies pinned ranges of the official RDS, with no claim of a whole-file hash. `scripts/extract-st-deep-full.py` supports future full-file verification. Review each new source before adding its verified digest to the packing allowlist.
+### Quantitative sources and reproducibility
+
+- **Cortex**. The Viewer integers for T506, T511, T499, T425, T423 and T421 match H5AD per-bin totals, detected gene counts, index pointers, labels, coordinates and ordering. Direct comparison of X covers the first 46 bins of T506, 18 of T499 and 10 of each other section, across all genes. These contiguous rows are a limited check. The full dense matrix digest identifies the Viewer matrix only.
+- **Thalamus and striatum**. The selected RNA/counts columns come from public STDS0000395 RDS files. The range readers pin the compressed intervals, resolve DEFLATE history dependencies by integer and ordering constraints, and reject ambiguous values. They check full gene and bin order, strict gene indices, per-bin nonzero counts and total RNA before selecting panel genes. No inference from a nearby section is used. Interval hashes do not verify whole-file CRCs.
+- **Rebuilding**. Follow the commands in `scripts/pack-st-six.py`. Supply the original metadata archives and local H5AD and RDS files. The range readers are `scripts/extract-st-deep.py`, `scripts/extract-st-thalamus-ranges.py` and `scripts/extract-striatum.py`. An alternative is `scripts/extract-st-deep-full.py`, which verifies the complete RDS digests. Cortex checks use `scripts/verify-st-cortex.py`. Packing requires a pinned canonical SHA-256 for each verified panel along with matching bin IDs, feature counts and library totals. Rebuild each group with the default or `--review` switch. The public packs contain no MSI data.
 
 ## MSI access and current project state
 

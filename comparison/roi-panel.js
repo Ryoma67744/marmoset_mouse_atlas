@@ -113,7 +113,9 @@
         if (!panel.hidden) return closeAuto();
         if (!ctx || editor?.editing()) throw Error('読込または自由ROIの編集を完了してください。');
         panel.hidden=false;toggle.setAttribute('aria-expanded','true');
-        mode.value=auto.approvedAreas(ctx.section,registry()).some(a=>ctx.section.region.categories.includes(a))?'paired':'all';
+        const hasCandidates=auto.candidateAreas(ctx.section,registry()).some(a=>ctx.section.region.categories.includes(a));
+        mode.options[0].disabled=!hasCandidates;
+        mode.value=hasCandidates?'paired':'all';
         layer.value='all';filter.value='';
         refreshAuto();
       });
@@ -148,10 +150,11 @@
     }
     function sourceLabel(source,section) {
       if (source.mode==='reference') return '近傍参照';
-      return section?.atlasExtra || global.MsiStPairs?.getPairForSt(section?.id)?.adoption==='anatomical_reference'
+      if (source.reviewLabel) return source.reviewLabel;
+      return section?.atlasExtra || global.MsiStPairs?.getPairForSt(section?.id,source.projectId)?.adoption==='anatomical_reference'
         ? '解剖学的参照' : '登録ペア';
     }
-    function registry() { return global.MsiStPairs?.getPairForSt(ctx.section.id); }
+    function registry() { return global.MsiStPairs?.getPairForSt(ctx.section.id,ctx.source.projectId); }
     function closeAuto(restoreHighlight=true) {
       if ($('auto-panel').hidden) return;
       $('auto-panel').hidden=true;$('auto').setAttribute('aria-expanded','false');
@@ -188,8 +191,8 @@
     }
     function refreshAuto() {
       if (!ctx || $('auto-panel').hidden) return;
-      const s=ctx.section;
-      candidates=auto.candidates(s,ctx.msi,registry(),$('auto-layer').value,$('auto-mode').value==='paired');
+      const s=ctx.section,pair=registry();
+      candidates=auto.candidates(s,ctx.msi,pair,$('auto-layer').value,$('auto-mode').value==='paired');
       let genes=[];
       try { genes=cfg.parseGenes($('genes').value,catalog); } catch { /* Input validation occurs on run. */ }
       const verified=s.atlasExtra?genes.filter(g=>RoiST.canQuantify(s,g)):[];
@@ -200,7 +203,7 @@
         const duplicate=auto.duplicate(groups,g,$('layer').value);
         row.dataset.index=i;
         box.type='checkbox';box.value=String(i);
-        box.disabled=duplicate;box.checked=!duplicate && !!c.roi;
+        box.disabled=duplicate;box.checked=!duplicate && c.preselect;
         const description=g.area+(g.layer==='all'?'':' '+g.layer);
         box.setAttribute('aria-label',description+' を追加');
         row.insertCell().append(box);
@@ -224,8 +227,12 @@
         row.insertCell().append(button);
       });
       const unassigned=s.region.values.reduce((n,v)=>n+Number(s.region.categories[v]==='None'),0);
-      $('auto-note').textContent='別標本・独立座標。'+(ctx.msi?'承認範囲で一意に対応する組だけを初期選択します。':'MSI未読込です。ST単独で確認する領域を選択してください。')+
+      const review=pair?.adoption==='conditional'?'条件付き。地図と対応範囲を確認し、採用する候補を選択してください。':
+        pair?.adoption==='deferred'?'保留。ST領域だけを作成します。MSIとの自動対応はありません。':'';
+      $('auto-note').textContent='別標本・独立座標。'+review+(pair?.reviewNote||'')+
+        (!ctx.msi?'MSI未読込です。ST単独で確認する領域を選択してください。':review?'':'承認範囲で一意に対応する組だけを初期選択します。')+
         '表示中のチェックのみ追加します。領域未割当 '+fmt(unassigned)+' bin（対象外）。'+
+        (s.quarantine?.length?'重複する '+fmt(s.quarantine.length)+' 座標は除外済みです。':'')+
         (s.atlasExtra?'ST定量は検証済みの原値のみ。未検証はNAです。':'');
       $('auto-table').replaceChildren(table,el('p','該当する候補がありません。作成元・層・検索語を変更してください。'));
       filterAuto();
@@ -554,7 +561,8 @@
         adapter.focus('ST',firstGene);
         if(msi) adapter.focus('MSI',settings.metric==='ratio'?'5-HT':settings.molecules[0]);
         report={...settings,title,subtitle,settings,columns,series:seriesFor(columns,settings),
-          evaluation:{profile:msi?.profile||null,fingerprint:settings.fingerprint,st_sources:RoiST.provenance(section,settings.genes)}};
+          evaluation:{profile:msi?.profile||null,fingerprint:settings.fingerprint,st_sources:RoiST.provenance(section,settings.genes),
+            quarantined_coordinates:source.reviewLabel ? section.quarantine?.length ?? 0 : undefined}};
         $('column').replaceChildren(...columns.map((c,i)=>option(c.label,String(i))));
         $('results').hidden=$('jump').hidden=false;
         render();

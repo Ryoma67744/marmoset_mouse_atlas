@@ -42,11 +42,12 @@
     }
     const stamp = now.toISOString();
     const id = [st, msi, stamp.replace(/[-:.]/g, '')].join('_');
-    const candidate = root.MsiStPairs?.getPairForSt(st);
+    const candidate = root.MsiStPairs?.getPairForSt(st, projectId);
     const pair = !report.reference && candidate && candidate.section === msi && candidate.projectId === projectId
       ? candidate : null;
     const anatomical = pair?.adoption === 'anatomical_reference';
-    const pairing = report.reference ? '近傍参照' : anatomical ? '解剖学的参照' : '登録ペア';
+    const review = pair?.adoption === 'conditional' ? '条件付き' : pair?.adoption === 'deferred' ? '保留' : '';
+    const pairing = review || (report.reference ? '近傍参照' : anatomical ? '解剖学的参照' : '登録ペア');
     const guide = [
       ['対象', '比較名', report.title],
       ['対象', '条件', report.subtitle],
@@ -71,6 +72,13 @@
     ];
     if (anatomical) {
       guide.push(['条件', 'auto_areas', '解剖学的参照としてMSIとの対応候補にしたST領域の一覧です。実際に選択した範囲は対応表に記録します。']);
+    }
+    if (review) {
+      guide.push(['対象', review, pair.reviewNote]);
+      guide.push(['条件', 'suggested_areas', '条件付きの組で確認を要する候補です。保留の組では自動でMSIを対応付けません。実際の選択は対応表を確認してください。']);
+      guide.push(['品質確認', 'quarantined_coordinates', '複数の由来で重複し、ROI作成・集計前に除外したST座標の数です。']);
+    }
+    if (anatomical || review) {
       guide.push(['条件', 'st_sources', 'STの由来ごとに、照合方法（verifiedBy）、照合対象（sha256Scope）、検証済みの収録遺伝子数（raw_gene_count）と選択中の検証済み遺伝子（verified_genes）を記録します。']);
       guide.push(['品質確認', 'partial', 'STの対象binの一部だけで原カウントが確認できた場合です。未検証・未収録のbinは分母に含めません。']);
     }
@@ -81,6 +89,7 @@
     const mapping = [], msiRows = [], stRows = [], qc = [], conditions = [];
     const metadata = { exported_at: stamp, app_version: root.APP_VERSION, st_section: st, msi_section: msi,
       project_id: projectId, pairing, adoption: pair?.adoption, auto_areas: pair?.autoAreas,
+      review_note: pair?.reviewNote, suggested_areas: pair?.suggestedAreas,
       registration: 'not_registered', molecules, genes, relative: !!report.relative };
     for (const [source, data] of [['comparison', metadata], ['settings', settings], ['evaluation', evaluation]]) {
       for (const [key, value] of Object.entries(data || {})) addSetting(conditions, source, key, value);
@@ -119,7 +128,7 @@
         const g = column.expression?.[gene] || {};
         const reason = g.reason || (!finite(g.mean) ? '有効な発現量なし' : '');
         stRows.push([scope, label, st, gene, g.mean, g.detected, g.n, g.pct, bins, reason]);
-        const status = !finite(g.mean) ? 'unavailable' : anatomical && g.n < bins ? 'partial' : 'ok';
+        const status = !finite(g.mean) ? 'unavailable' : (anatomical || review) && g.n < bins ? 'partial' : 'ok';
         qc.push([scope, label, 'ST', gene, bins, null, null, g.n, difference(bins, g.n),
           bins > 0 && finite(g.n) ? 100 * g.n / bins : null, status, reason]);
       }
