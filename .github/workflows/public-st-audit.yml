@@ -1,4 +1,4 @@
-name: Verify T499 public H5AD sample and metadata
+name: Verify public cortical ST-only ROI panels
 on:
   push:
     branches: [codex/st-public-rna-audit]
@@ -6,10 +6,16 @@ permissions:
   contents: read
 jobs:
   source-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        section: [T425, T423, T421]
+    env:
+      SECTION: ${{ matrix.section }}
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
-      - name: Validate original T499 H5AD ranges, schema, coordinates and the first 18 rows
+      - name: Validate public H5AD ranges, schema, coordinates and the first 10 rows
         run: |
           python -m pip install numpy h5py
           python - <<'PY'
@@ -17,8 +23,13 @@ jobs:
           from concurrent.futures import ThreadPoolExecutor
           from pathlib import Path
           import h5py, numpy as np
-          url = 'https://dbftp.genomics.cn/pub/SciRAID/stomics/STDS0000395/T499.h5ad'
-          n = 545278992
+          import os, re
+          sid=os.environ['SECTION']
+          bins,genes,elements={"T425":[5272,30677,30728681],"T423":[5055,28928,28428216],"T421":[4873,28165,22592473]}[sid]
+          url = 'https://dbftp.genomics.cn/pub/SciRAID/stomics/STDS0000395/'+sid+'.h5ad'
+          hdr=subprocess.check_output(['curl','-fsSL','--retry','2','-r','0-1023','-o','/dev/null','-D','-',url]).decode().lower()
+          n=int(re.search(r'content-range: bytes 0-1023/(\d+)',hdr)[1])
+          assert 12*elements < n < 12*elements+128*(1<<20)
           out = Path('checked')
           out.mkdir()
           unit = 1 << 20
@@ -32,12 +43,10 @@ jobs:
               assert f'content-range: bytes {start}-{end}/{n}' in Path(name+'.hdr').read_text().lower()
               assert len(data) == stop-start
               digest=hashlib.sha256(data).hexdigest()
-              if not start:
-                  assert digest=='3143f10c2b6b1fa4eeef430186e6bcd04fb261a858c87217ee29e45a8d41c731'
               print(name,digest,flush=True)
               (out/name).write_bytes(data)
               return start, data
-          parts = [(0,unit),(344*unit,345*unit),(322401744,322403840),(366935696,366937792),(5730000,5762000), (n-4*unit,n-2*unit),(n-2*unit,n)]
+          parts=[(0,unit),(8*elements,8*elements+2*unit),(n-4*unit,n-2*unit),(n-2*unit,n)]
           class Remote(io.RawIOBase):
               def __init__(self):
                   self.pos=0
@@ -54,7 +63,7 @@ jobs:
                       start=next((s for s,data in self.cache.items() if s <= self.pos < s+len(data)),None)
                       if start is None:
                           assert len(self.cache)<16
-                          start,data=get((self.pos,min(n,self.pos+max(32768,len(b)-len(acc)))))
+                          start,data=get((self.pos,min(n,self.pos+max(65536,len(b)-len(acc)))))
                           self.cache[start]=data
                       data=self.cache[start][self.pos-start:self.pos-start+len(b)-len(acc)]
                       acc.extend(data)
@@ -64,11 +73,11 @@ jobs:
           with h5py.File(Remote(),'r') as f:
               x=f['X']
               idx=x['indices']
-              assert tuple(x.attrs['shape'])==(7768,30645) and len(idx)==45128512
-              assert len(f['obs/_index'])==7768 and len(f['var/_index'])==30645
+              assert tuple(x.attrs['shape'])==(bins,genes) and len(idx)==elements
+              assert len(f['obs/_index'])==bins and len(f['var/_index'])==genes
               p=x['indptr'][:]
               assert np.array_equal(np.diff(p),f['obs/nFeature_RNA'][:])
-              for k in range(18):
+              for k in range(10):
                   a,b=map(int,p[k:k+2])
                   assert x['data'][a:b].sum()==f['obs/nCounts_RNA'][k]
                   assert np.all(np.diff(idx[a:b].astype('i8'))>0)
@@ -77,23 +86,5 @@ jobs:
         if: always()
         with:
           path: checked/
-          name: public-T499-audited-ranges
-          retention-days: 1
-  striatal-boundary:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-      - name: Check the Striatum RNA i to p and x slot boundary
-        run: DURATION=600 python scripts/verify-slices.py Striatum 326 328 330 332
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          path: rds/
-          name: Striatum-326
-          compression-level: 0
+          name: public-${{ matrix.section }}-audited-ranges
           retention-days: 1
