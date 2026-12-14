@@ -1,0 +1,50 @@
+name: Verify published MCCSTA RNA counts
+on:
+  push:
+    branches: [codex/st-public-rna-audit]
+permissions:
+  contents: read
+jobs:
+  extract:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tissue: Thalamus
+            mib: 368
+          - tissue: Striatum
+            mib: 500
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install numpy
+      - name: Read public Seurat RNA counts from STDS0000395
+        env:
+          TISSUE: ${{ matrix.tissue }}
+          MIB: ${{ matrix.mib }}
+        run: |
+          set -euo pipefail
+          f="obj_${TISSUE}.rds"
+          mkdir -p results
+          export f
+          seq 0 8 "$((MIB - 1))" | xargs -P 4 -I '{}' bash -ec '
+            i={}
+            block=$(printf "%04d" $i)
+            a=$((i*1048576))
+            b=$(((i+8)*1048576-1))
+            curl --max-time 240 --connect-timeout 40 --fail --retry 4 --retry-all-errors --location --silent --show-error -r "$a-$b" --max-filesize 8388608 -D "$block.hdr" -o "$block.part" "https://dbftp.genomics.cn/pub/SciRAID/stomics/STDS0000395/$f"
+            grep -i "content-range: bytes $a-$b/" "$block.hdr"
+            test $(stat -c %s "$block.part") = 8388608
+          '
+          cat *.part > "$f"
+          grep -hiE "etag:|last-modified:" *.hdr | sort -u > "results/$TISSUE.headers"
+          sha256sum "$f" | tee "results/$TISSUE.sha256"
+          python scripts/deep-export.py "$TISSUE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-rna-${{ matrix.tissue }}
+          path: results/
+          retention-days: 2
