@@ -9,11 +9,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
-      - name: Validate original T499 H5AD ranges, schema, coordinates and the first 10 rows
+      - name: Validate original T499 H5AD ranges, schema, coordinates and the first 18 rows
         run: |
           python -m pip install numpy h5py
           python - <<'PY'
-          import hashlib, subprocess
+          import hashlib, subprocess, io
           from concurrent.futures import ThreadPoolExecutor
           from pathlib import Path
           import h5py, numpy as np
@@ -37,23 +37,39 @@ jobs:
               print(name,digest,flush=True)
               (out/name).write_bytes(data)
               return start, data
-          parts = [(0,unit),(344*unit,345*unit), (n-4*unit,n-2*unit),(n-2*unit,n)]
-          with ThreadPoolExecutor(4) as pool, open('T499.h5ad','wb') as f:
-              f.truncate(n)
-              for start,data in pool.map(get,parts):
-                  f.seek(start)
-                  f.write(data)
-          with h5py.File('T499.h5ad','r') as f:
+          parts = [(0,unit),(344*unit,345*unit),(322401744,322403840),(366935696,366937792),(5730000,5762000), (n-4*unit,n-2*unit),(n-2*unit,n)]
+          class Remote(io.RawIOBase):
+              def __init__(self):
+                  self.pos=0
+                  with ThreadPoolExecutor(4) as pool:
+                      self.cache=dict(pool.map(get,parts))
+              def seek(self,i,whence=0):
+                  self.pos=(0,self.pos,n)[whence]+i
+                  return self.pos
+              def tell(self):
+                  return self.pos
+              def readinto(self,b):
+                  acc=bytearray()
+                  while len(acc)<len(b) and self.pos<n:
+                      start=next((s for s,data in self.cache.items() if s <= self.pos < s+len(data)),None)
+                      if start is None:
+                          assert len(self.cache)<16
+                          start,data=get((self.pos,min(n,self.pos+max(32768,len(b)-len(acc)))))
+                          self.cache[start]=data
+                      data=self.cache[start][self.pos-start:self.pos-start+len(b)-len(acc)]
+                      acc.extend(data)
+                      self.pos+=len(data)
+                  b[:len(acc)]=acc
+                  return len(acc)
+          with h5py.File(Remote(),'r') as f:
               x=f['X']
               idx=x['indices']
               assert tuple(x.attrs['shape'])==(7768,30645) and len(idx)==45128512
               assert len(f['obs/_index'])==7768 and len(f['var/_index'])==30645
               p=x['indptr'][:]
               assert np.array_equal(np.diff(p),f['obs/nFeature_RNA'][:])
-              for k in range(10):
+              for k in range(18):
                   a,b=map(int,p[k:k+2])
-                  assert x['data'].id.get_offset()+b*x['data'].dtype.itemsize <= unit
-                  assert 344*unit <= idx.id.get_offset() and idx.id.get_offset()+b*idx.dtype.itemsize <= 345*unit
                   assert x['data'][a:b].sum()==f['obs/nCounts_RNA'][k]
                   assert np.all(np.diff(idx[a:b].astype('i8'))>0)
           PY
@@ -62,4 +78,22 @@ jobs:
         with:
           path: checked/
           name: public-T499-audited-ranges
+          retention-days: 1
+  striatal-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+      - name: Check the Striatum RNA i to p and x slot boundary
+        run: DURATION=600 python scripts/verify-slices.py Striatum 326 328 330 332
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: rds/
+          name: Striatum-326
+          compression-level: 0
           retention-days: 1
