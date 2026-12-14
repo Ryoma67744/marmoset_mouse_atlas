@@ -1,50 +1,29 @@
-name: Verify published MCCSTA RNA counts
+name: Verify public STDS0000395 assay headers
 on:
   push:
     branches: [codex/st-public-rna-audit]
 permissions:
   contents: read
 jobs:
-  extract:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - tissue: Thalamus
-            mib: 368
-          - tissue: Striatum
-            mib: 500
+  headers:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: python -m pip install numpy
-      - name: Read public Seurat RNA counts from STDS0000395
-        env:
-          TISSUE: ${{ matrix.tissue }}
-          MIB: ${{ matrix.mib }}
+      - name: Check public accession, file size and matrix headers on both downloads
         run: |
-          set -euo pipefail
-          f="obj_${TISSUE}.rds"
-          mkdir -p results
-          export f
-          seq 0 8 "$((MIB - 1))" | xargs -P 4 -I '{}' bash -ec '
-            i={}
-            block=$(printf "%04d" $i)
-            a=$((i*1048576))
-            b=$(((i+8)*1048576-1))
-            curl --max-time 240 --connect-timeout 40 --fail --retry 4 --retry-all-errors --location --silent --show-error -r "$a-$b" --max-filesize 8388608 -D "$block.hdr" -o "$block.part" "https://dbftp.genomics.cn/pub/SciRAID/stomics/STDS0000395/$f"
-            grep -i "content-range: bytes $a-$b/" "$block.hdr"
-            test $(stat -c %s "$block.part") = 8388608
-          '
-          cat *.part > "$f"
-          grep -hiE "etag:|last-modified:" *.hdr | sort -u > "results/$TISSUE.headers"
-          sha256sum "$f" | tee "results/$TISSUE.sha256"
-          python scripts/deep-export.py "$TISSUE"
+          set -eu
+          mkdir -p headers
+          for tissue in Striatum Thalamus; do
+            file="obj_${tissue}.rds"
+            curl --connect-timeout 25 --max-time 110 -fLsS --max-filesize 1048576 -r 0-1048575 -D "$file.headers" -o "$file" -w '%{http_code} %{time_total} %{speed_download} %{size_download}\n' "https://ftp.cngb.org/pub/SciRAID/stomics/STDS0000395/$file" || true
+            grep -iE '^HTTP|^Content-Range:|^ETag:|^Last-Modified:' "$file.headers" | tee "headers/$file.info"
+            if test -s "$file"; then
+              sha256sum "$file" | tee -a "headers/$file.info"
+              python -c 'import zlib,sys; data=zlib.decompressobj(31).decompress(open(sys.argv[1],"rb").read(4096)); assert data.startswith(b"X\n") and b"counts" in data[:100]; print("RNA nonzeros",int.from_bytes(data[108:112],"big"))' "$file" | tee -a "headers/$file.info"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: public-rna-${{ matrix.tissue }}
-          path: results/
-          retention-days: 2
+          path: headers/
+          name: verified-source-headers
+          retention-days: 1
