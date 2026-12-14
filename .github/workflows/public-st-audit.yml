@@ -1,29 +1,55 @@
-name: Verify public STDS0000395 assay headers
+name: Check selected public RNA columns
 on:
   push:
     branches: [codex/st-public-rna-audit]
 permissions:
   contents: read
 jobs:
-  headers:
+  ranges:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {"tissue": "Striatum", "start": 234, "offsets": "234 236 238 240"}
+          - {"tissue": "Thalamus", "start": 236, "offsets": "236 238 240 242"}
+          - {"tissue": "Striatum", "start": 334, "offsets": "334 336 338 438"}
+          - {"tissue": "Thalamus", "start": 336, "offsets": "336 340 344 348"}
+          - {"tissue": "Striatum", "start": 242, "offsets": "242 244 434 436"}
+          - {"tissue": "Thalamus", "start": 244, "offsets": "244 246 248 250"}
+          - {"tissue": "Striatum", "start": 248, "offsets": "248 250 252 254"}
+          - {"tissue": "Thalamus", "start": 78, "offsets": "78 80 82 84"}
+          - {"tissue": "Striatum", "start": 256, "offsets": "256 258 260 262"}
+          - {"tissue": "Thalamus", "start": 86, "offsets": "86 88 90 92"}
+          - {"tissue": "Striatum", "start": 264, "offsets": "264 266 268 440"}
+          - {"tissue": "Thalamus", "start": 94, "offsets": "94 96 98 100"}
+          - {"tissue": "Striatum", "start": 442, "offsets": "442 444 446 448"}
+          - {"tissue": "Thalamus", "start": 274, "offsets": "274 276 278 280"}
+          - {"tissue": "Striatum", "start": 294, "offsets": "294 296 298 300"}
+          - {"tissue": "Thalamus", "start": 282, "offsets": "282 284 286 288"}
+          - {"tissue": "Striatum", "start": 302, "offsets": "302 304 306 308"}
+          - {"tissue": "Thalamus", "start": 290, "offsets": "290 292 294 352"}
+          - {"tissue": "Striatum", "start": 454, "offsets": "454 456 458 460"}
+          - {"tissue": "Thalamus", "start": 338, "offsets": "338 342 346 350"}
+
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 13
     steps:
-      - name: Check public accession, file size and matrix headers on both downloads
-        run: |
-          set -eu
-          mkdir -p headers
-          for tissue in Striatum Thalamus; do
-            file="obj_${tissue}.rds"
-            curl --connect-timeout 25 --max-time 110 -fLsS --max-filesize 1048576 -r 0-1048575 -D "$file.headers" -o "$file" -w '%{http_code} %{time_total} %{speed_download} %{size_download}\n' "https://ftp.cngb.org/pub/SciRAID/stomics/STDS0000395/$file" || true
-            grep -iE '^HTTP|^Content-Range:|^ETag:|^Last-Modified:' "$file.headers" | tee "headers/$file.info"
-            if test -s "$file"; then
-              sha256sum "$file" | tee -a "headers/$file.info"
-              python -c 'import zlib,sys; data=zlib.decompressobj(31).decompress(open(sys.argv[1],"rb").read(4096)); assert data.startswith(b"X\n") and b"counts" in data[:100]; print("RNA nonzeros",int.from_bytes(data[108:112],"big"))' "$file" | tee -a "headers/$file.info"
-            fi
-          done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          path: headers/
-          name: verified-source-headers
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+      - name: Verify content ranges and the public CNGB object revision
+        env:
+          RDS: ${{ matrix.tissue }}
+          OFFSETS: ${{ matrix.offsets }}
+          DURATION: '630'
+        run: python scripts/verify-slices.py "$RDS" $OFFSETS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: rds/
+          name: ${{ matrix.tissue }}-${{ matrix.start }}
+          compression-level: 0
           retention-days: 1
