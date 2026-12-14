@@ -33,6 +33,7 @@ test('Only approved anatomical comparisons match. Automatic and manual selection
     const s=readSection(id), pair=readPair(id);
     const picks=auto.candidates(s,atlas,pair);
     assert.deepEqual(Object.fromEntries(picks.map(c=>[c.group.area,c.indices.length])),counts);
+    assert.ok(picks.every(c=>c.preselect));
     const all=auto.candidates(s,atlas,pair,'all',false);
     for (const c of all) {
       assert.equal(!!c.roi, Object.hasOwn(counts,c.group.area));
@@ -46,6 +47,48 @@ test('Only approved anatomical comparisons match. Automatic and manual selection
     assert.deepEqual(auto.candidates(s,atlas,{st:'T000',autoAreas:pair.autoAreas}),[]);
     assert.deepEqual(auto.approvedAreas({id:'T000'},null),[]);
   }
+});
+
+test('all review projects start with no selected MSI mask independent of their proposed areas',()=>{
+  const labels=['V1','V2','Tha','Cd','Pu','A24a','A32','A32V'];
+  const masks=msi('V1','V2','Thalamus','Caudate','Putamen','Cingulate');
+  const {reviewPairs,getPairForSt}=window.MsiStPairs;
+  assert.equal(reviewPairs.length,18);
+  for (const registered of reviewPairs) {
+    const pair=getPairForSt(registered.st,registered.projectId);
+    const s={id:registered.st,atlasExtra:true,x:labels.map((_,i)=>i),y:labels.map(()=>0),
+      region:{categories:labels,values:labels.map((_,i)=>i)}};
+    const expected=Array.from(pair.suggestedAreas);
+    assert.deepEqual(auto.candidates(s,masks,pair).map(c=>c.group.area),expected);
+    const picks=auto.candidates(s,masks,pair,'all',false);
+    assert.ok(picks.every(c=>!c.preselect));
+    assert.deepEqual(picks.filter(c=>c.roi).map(c=>c.group.area),expected);
+    if (pair.adoption==='deferred') assert.ok(picks.every(c=>c.group.roiId===null));
+  }
+});
+
+test('shared ST section never transfers a conditional suggestion to a deferred MSI source',()=>{
+  const s={id:'T471',atlasExtra:true,x:[0,1,2],y:[0,1,0],
+    region:{categories:['Tha','Cd','None'],values:[0,1,2]},layer:{categories:['None'],values:[0,0,0]}};
+  const masks=msi('Thalamus','Caudate');
+  const review={st:s.id,section:'Cor_8_4',adoption:'conditional',autoAreas:[],suggestedAreas:['Tha']};
+  assert.deepEqual(auto.approvedAreas(s,review),[]);
+  const proposed=auto.candidates(s,masks,review);
+  assert.equal(proposed.length,1);
+  assert.equal(proposed[0].group.roiId,'r0');
+  assert.match(proposed[0].reason,/要確認/);
+  assert.equal(proposed[0].preselect,false);
+  assert.equal(auto.additions([],proposed,'all')[0].roiId,'r0');
+  const all=auto.candidates(s,masks,review,'all',false);
+  assert.deepEqual(all.map(c=>[c.group.area,c.group.roiId,c.preselect]),[['Tha','r0',false],['Cd',null,false]]);
+  assert.equal(auto.candidates(s,msi('Thalamus','Thalamus'),review)[0].group.roiId,null);
+  assert.equal(auto.candidates(s,null,review)[0].group.roiId,null);
+  assert.deepEqual(auto.candidates(s,masks,{...review,st:'T470'}),[]);
+  // Even accidental candidate or approval metadata must not match a deferred source.
+  const held={...review,section:'Cor_8_1',adoption:'deferred',autoAreas:['Tha']};
+  assert.deepEqual(auto.candidates(s,masks,held),[]);
+  const only=auto.candidates(s,masks,held,'all',false);
+  assert.deepEqual(only.map(c=>[c.group.area,c.group.roiId,c.preselect]),[['Tha',null,false],['Cd',null,false]]);
 });
 
 test('Non-unique names and unavailable MSI masks leave ST untouched and unpaired',()=>{

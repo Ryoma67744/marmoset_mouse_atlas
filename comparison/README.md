@@ -4,13 +4,32 @@ Open **層別データ** from the Atlas home page, 3D section controls, or indiv
 
 ## Registered pairs
 
-`../lib/msi-st-pairs.js` is the navigation registry: six original and six additional anatomical marmoset coronal pairs, matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
+`../lib/msi-st-pairs.js` is the navigation registry: six original and six anatomical references, plus 18 review choices matched by exact project ID. A different project with the same display name is not automatically matched. Missing/unknown/contradictory explicit identifiers show a message rather than an unrelated section.
 
 The query accepts `project`, `section`, `st`, an optional `from=stack3d|viewer`, and `view=roi` to open the ROI tab. T503 normally uses Cor_2_3. Open `comparison/index.html?st=T503&msiReference=Cor_2_2&view=roi` to select the optional nearby reference. A supplied section overrides the last-viewed section saved in this browser. Changing the section updates the URL. Gene selection, range settings, and molecule display settings remain in this browser's local storage. URLs encode the paired section, not an entire analysis session.
 
+### Review choices in v2.65.0
+
+The section menu and gallery separate 12 accepted choices from 7 conditional and 11 deferred ones. The 18 review choices use 11 public ST packs. `getPairsForSt` lists all MSI choices for a section. With a bare ST ID the defaults are Cor_8_4 for T471, Cor_13_5 for T432 and Cor_13_10 for T421. An explicit project or section resolves the exact pair. The nearby T503 reference retains its original URL format.
+
+Conditional suggestions require an explicit check. Deferred choices open with ST-only regions. A project ID scopes saved comparisons, and exports record the disposition, reason and excluded coordinate count. The 11 review packs have 85,385 retained bins from 85,423 records. We isolate both observations at each conflicting position before creating a map or ROI. The audit block keeps their original sources and counts.
+
+| Section | Conflicting source labels | Positions |
+| --- | --- | --- |
+| T470 | cortical TH and Mgn | 5 |
+| T452 | ReI and Pu, Tha and Cd | 4 and 3 |
+| T450 | GI and Pu | 7 |
+
+The public Viewer supplies cortical display vectors for 97 genes, or 96 on T421 and T469 where HTR3C is unavailable. The entire coordinate order, annotations, RNA totals and detected feature counts are checked against the audit before filtering. The review packs do not use display vectors as quantitative inputs. Rebuild them with the same two source archives as the six anatomical references. The two groups can be rebuilt independently.
+
+```sh
+python scripts/pack-st-six.py --review --api-dir /tmp/review --download-only
+python scripts/pack-st-six.py --review --api-dir /tmp/review --cortex MCCSTA_full_audit_and_extracted_data_20261117.zip --deep MCCSTA_T462_integrated_package.zip
+```
+
 ### Additional anatomical comparisons in v2.64.0
 
-Only the six reviewed pairs below are enabled. They open in **ROI比較**. Their references were selected by anatomical appearance and section order. The specimens are different. The pairing establishes no pointwise correspondence, does not resample data and does not transfer MSI contours. No predicted expression or gene intensity threshold defines the ST masks.
+The six anatomical references below have approved comparison areas. They open in **ROI比較**. Their references were selected by anatomical appearance and section order. The specimens are different. The pairing establishes no pointwise correspondence, does not resample data and does not transfer MSI contours. No predicted expression or gene intensity threshold defines the ST masks.
 
 | MSI | ST | Approved automatic ROI and bin counts | Quantitative coverage of approved areas |
 | --- | --- | --- | --- |

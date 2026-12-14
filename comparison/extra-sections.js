@@ -12,7 +12,8 @@
     check(s?.id === id && s.n === ref.n && Number.isSafeInteger(s.n) && s.n > 0 && s.n <= 40000);
     const column = a => Array.isArray(a) && a.length === s.n;
     for (const a of [s.x, s.y]) check(column(a) && a.every(Number.isFinite));
-    check(new Set(s.x.map((x, i) => x + ',' + s.y[i])).size === s.n);
+    const mapped = new Set(s.x.map((x, i) => x + ',' + s.y[i]));
+    check(mapped.size === s.n);
     for (const field of [s.region, s.layer]) {
       check(Array.isArray(field?.categories) && field.categories.every(x => typeof x === 'string') &&
         column(field.values) && field.values.every(i => Number.isInteger(i) && i >= 0 && i < field.categories.length));
@@ -33,6 +34,7 @@
         source.nCounts.every(v => Number.isSafeInteger(v) && v > 0) &&
         source.nCounts.reduce((a, b) => a + b, 0) === source.totalCounts);
       check(Array.isArray(source.binIds) && source.binIds.length === source.n && new Set(source.binIds).size === source.n);
+      check(source.binIds.every((value,i) => value === id+'_'+s.x[offset+i]+'_'+s.y[offset+i]));
       if (source.rawGenes || source.rawCounts) {
         check(Array.isArray(source.rawGenes) && validHash(source.sha256) && source.rawCounts &&
           new Set(source.rawGenes).size === Object.keys(source.rawCounts).length);
@@ -50,6 +52,21 @@
       offset += source.n;
     }
     check(offset === s.n);
+    // Conflicting source records belong to the audit trail only. No point
+    // in this list may participate even in a freehand or whole-section ROI.
+    if (ref.quarantined !== undefined || s.quarantine !== undefined) {
+      check(Array.isArray(s.quarantine) && s.quarantine.length === ref.quarantined);
+      for (const {x,y,records} of s.quarantine) {
+        const key = x+','+y;
+        check(Number.isSafeInteger(x) && Number.isSafeInteger(y) && !mapped.has(key));
+        mapped.add(key);
+        check(Array.isArray(records) && records.length >= 2 &&
+          new Set(records.map(r=>r.source)).size === records.length &&
+          records.every(r=>seen.has(r.source) && r.binId === id+'_'+x+'_'+y &&
+            Number.isSafeInteger(r.nFeatures) && r.nFeatures > 0 &&
+            Number.isSafeInteger(r.nCounts) && r.nCounts >= r.nFeatures));
+      }
+    }
     return {...s, atlasExtra: true, dataSha256: ref.sha256, verifiedCounts,
       bounds: [Math.min(...s.x),Math.max(...s.x),Math.min(...s.y),Math.max(...s.y)]};
   }
@@ -68,7 +85,9 @@
     check(Array.from(digest, b => b.toString(16).padStart(2,'0')).join('') === ref.sha256);
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     const s = validate(await new Response(stream).json(), id, ref);
-    check(pair.autoAreas.every(area => s.region.categories.includes(area)));
+    for (const option of global.MsiStPairs.getPairsForSt(id)) {
+      check([...option.autoAreas, ...(option.suggestedAreas || [])].every(area => s.region.categories.includes(area)));
+    }
     return s;
   }
   function load(id) {

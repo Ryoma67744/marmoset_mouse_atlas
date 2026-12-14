@@ -1089,6 +1089,7 @@
       : !section ? '切片を選択してください。'
       : !global.MsiStPairs ? '切片情報を読み込めませんでした。画面を再読み込みしてください。'
       : !pair ? 'この切片はST対応未登録です。'
+      : pair.reviewLabel ? `${pair.reviewLabel}の参照候補 · ${pair.st}　${pair.reviewNote}`
       : `対応ST：${pair.st} · 別タブで開きます。3D画面と配置は保持されます。`;
     button.title = help.textContent;
   }

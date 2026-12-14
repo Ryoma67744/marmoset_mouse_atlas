@@ -179,6 +179,37 @@ test('anatomical reference and verified source metadata apply to the matching pr
   assert.ok(!altered.find(s => s.name === '条件').data.some(r => r[1] === 'auto_areas'));
 });
 
+test('shared ST exports retain the selected MSI project’s review status, rationale and excluded coordinates', async t => {
+  setup(t);
+  const previous = globalThis.MsiStPairs;
+  t.after(() => { globalThis.MsiStPairs = previous; });
+  const pairs = [
+    { section:'Cor_8_4', projectId:'a', adoption:'conditional', reviewNote:'視床に限定。', suggestedAreas:['Tha'], autoAreas:[] },
+    { section:'Cor_8_2', projectId:'b', adoption:'deferred', reviewNote:'断面を再確認。', suggestedAreas:[], autoAreas:[] }
+  ];
+  globalThis.MsiStPairs = { getPairForSt: (id, project) => id === 'T471' && pairs.find(p=>p.projectId===project) };
+  for (const [index,pair] of pairs.entries()) {
+    const label = ['条件付き','保留'][index];
+    const report = { ...example(), st:'T471', msi:pair.section, projectId:pair.projectId, reference:false };
+    report.evaluation.quarantined_coordinates = 2;
+    const snapshot = tables(report, when);
+    const book = XLSX.read(workbook(snapshot), { type:'array' });
+    const read = name => XLSX.utils.sheet_to_json(book.Sheets[name], { defval:null });
+    const get = key => JSON.parse(read('条件').find(r=>r.key===key).value_json);
+    assert.equal(read('対応表')[0].pair_type,label);
+    assert.equal(read('品質確認')[3].status,'partial');
+    assert.equal(get('adoption'),pair.adoption);
+    assert.deepEqual(get('suggested_areas'),pair.suggestedAreas);
+    assert.deepEqual(get('auto_areas'),[]);
+    assert.equal(get('review_note'),pair.reviewNote);
+    assert.equal(get('quarantined_coordinates'),2);
+    const archive = await JSZip.loadAsync(await csvZip(snapshot));
+    assert.ok((await archive.file('01_guide.csv').async('string')).includes(pair.reviewNote));
+    assert.ok((await archive.file('02_scopes.csv').async('string')).includes(label));
+    assert.ok((await archive.file('06_settings.csv').async('string')).includes(pair.adoption));
+  }
+});
+
 test('settings can be reconstructed across Excel limits and ratios appear only on request', t => {
   setup(t);
   const report = example();

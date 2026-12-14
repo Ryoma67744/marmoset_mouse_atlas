@@ -17,10 +17,11 @@
     error: route.error || null,
     reference: route.reference || null,
     update(st, msiProjectId) {
-      const pair = registry.getPairForSt(st);
-      if (!pair || route.error) return;
       const reference = registry.getReferenceForSt(st);
-      const source = reference && msiProjectId === reference.projectId ? reference : pair;
+      const nearby = reference && msiProjectId === reference.projectId;
+      const pair = registry.getPairForSt(st, nearby || !msiProjectId ? undefined : msiProjectId);
+      if (!pair || route.error) return;
+      const source = nearby ? reference : pair;
       const url = new URL(location.href);
       if (source === pair) url.searchParams.delete('msiReference');
       else url.searchParams.set('msiReference', source.section);

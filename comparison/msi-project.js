@@ -10,9 +10,10 @@
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const REGIONS = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'V1', 'V2'];
   function layerSources(st) {
-    const pair = global.MsiStPairs.getPairForSt(st);
-    if (!pair) return [];
-    const result = [{ projectId: pair.projectId, section: pair.section, st: pair.st, mode: 'registered' }];
+    const result = global.MsiStPairs.getPairsForSt(st).map(pair => ({
+      projectId: pair.projectId, section: pair.section, st, mode: pair.mode || 'registered',
+      ...(pair.reviewLabel ? { reviewLabel: pair.reviewLabel } : {})
+    }));
     const reference = global.MsiStPairs.getReferenceForSt(st);
     if (reference) result.push(reference);
     return result;
@@ -149,7 +150,7 @@
     return rois;
   }
   async function load(projectId, { referenceFor } = {}) {
-    const pair = referenceFor === undefined ? global.MsiStPairs?.pairs.find(item => item.projectId === projectId) :
+    const pair = referenceFor === undefined ? global.MsiStPairs?.getPairForProject({id:projectId}) :
       layerSources(referenceFor).find(item => item.mode === 'reference' && item.projectId === projectId);
     if (!pair) throw failure('UNREGISTERED_PAIR', 'この切片のMSI–ST対応は未登録です。');
     const storage = global.ProjectStorage;

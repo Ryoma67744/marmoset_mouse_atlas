@@ -172,3 +172,14 @@
   overflow-wrap: anywhere;
 }
 #rc-normal:disabled { opacity: .5; cursor: not-allowed; }
+
+#marmoset-st-mock .mx-group-label {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  color: var(--mx-muted);
+  font-size: 12px;
+}
+#marmoset-st-mock #mx-extra-note {
+  line-height: 1.65;
+  max-width: 85em;
+}
