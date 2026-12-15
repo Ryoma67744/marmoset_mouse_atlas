@@ -65,10 +65,18 @@
       renderer.setSize(width, height, false); camera.aspect = width / height;
       camera.updateProjectionMatrix(); scheduleRender();
     }
+    let heightEnabled = true;
+    function setHeightEnabled(enabled) {
+      heightEnabled = !!enabled;
+      entries.forEach(position);
+      syncBrainContext(); updateOutline(); scheduleRender();
+    }
     function position(entry) {
       const d = entry.descriptor, placement = global.Stack3D.scenePlacement(d);
+      // Keep the original descriptor and every saved/manual transform intact.
+      entry.heightDelta = heightEnabled ? global.StackHeight?.lookup(d) ?? 0 : 0;
       entry.mesh.rotation.z = placement.angleDeg * RAD;
-      entry.mesh.position.set(placement.x, placement.y, (entry.zIndex - zCenter) * spacing);
+      entry.mesh.position.set(placement.x, placement.y + entry.heightDelta, (entry.zIndex - zCenter) * spacing);
       entry.mesh.updateMatrixWorld();
       if (entry.roi) { entry.roi.group.position.copy(entry.mesh.position); entry.roi.group.rotation.copy(entry.mesh.rotation); }
       if (entry.sectionOutline) {
@@ -367,7 +375,9 @@
       render();
       const pixelMode = entries.some(entry => entry.descriptor.coordinateMode === 'pixel');
       const qc = global.SectionDisplay?.isSet3?.(entries[0]?.descriptor) && global.SectionDisplay.SET3;
-      if (!qc && !pixelMode && (!brainVisible || brainOpacity <= 0 || !brainContext)) return canvas.toDataURL('image/png');
+      const adjusted = entries.some(e => e.heightDelta && (e.mesh.visible || e.he.mesh.visible));
+      const schematic = brainVisible && brainOpacity > 0 && brainContext;
+      if (!adjusted && !qc && !pixelMode && !schematic) return canvas.toDataURL('image/png');
       // The DOM badge is not part of the WebGL canvas. Bake the schematic
       // qualification into exported images so it survives sharing/cropping
       // of the surrounding application controls.
@@ -376,8 +386,9 @@
       if (!context) throw new Error('画像保存用の描画を開始できません。');
       context.drawImage(canvas, 0, 0);
       const fontSize = Math.max(12, Math.round(Math.min(output.width, output.height) / 48));
-      const padding = Math.round(fontSize * 0.7), label = qc ? `${qc.name} · ${qc.qc} · 測定番号順の仮配置` : pixelMode
-        ? 'PIXEL COORDINATES / PHYSICAL SPACING UNKNOWN' : 'SCHEMATIC / NOT REGISTERED';
+      const padding = Math.round(fontSize * 0.7), caption = qc ? `${qc.name} · ${qc.qc} · 測定番号順の仮配置` : pixelMode
+        ? 'PIXEL COORDINATES / PHYSICAL SPACING UNKNOWN' : schematic ? 'SCHEMATIC / NOT REGISTERED' : '';
+      const label = [caption, adjusted ? '高さ調整（推定）· 切片間隔は表示用' : ''].filter(Boolean).join(' · ');
       context.font = `600 ${fontSize}px sans-serif`;
       const width = Math.ceil(context.measureText(label).width) + padding * 2, height = fontSize + padding * 2;
       context.fillStyle = 'rgba(11, 20, 32, 0.88)'; context.fillRect(padding, output.height - height - padding, width, height);
@@ -422,7 +433,7 @@
       entries.forEach(release); entries = []; byId.clear(); hiddenSectionIds.clear(); releaseBrainContext(); outlineGeometry.dispose(); outlineMaterial.dispose();
       renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
     }
-    return { setRoiOverlay, setSectionOutlines, setSections, updateTextures, updateHeTextures, setHeOverlay, setBrainContext, setSpacing, setRange, setHiddenSections, select, setPlacement, resetView, getView, setView, capturePNG, setOpacity, dispose, getStats };
+    return { setHeightEnabled, setRoiOverlay, setSectionOutlines, setSections, updateTextures, updateHeTextures, setHeOverlay, setBrainContext, setSpacing, setRange, setHiddenSections, select, setPlacement, resetView, getView, setView, capturePNG, setOpacity, dispose, getStats };
   }
   global.Stack3DRenderer = { createRenderer };
 })(window);

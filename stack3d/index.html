@@ -25,6 +25,10 @@
       <div class="sidebar-heading"><div class="panel-heading"><span class="eyebrow">DISPLAY</span><h1>分子分布</h1></div><button id="controls-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="controls-body" aria-label="分子分布を最小化"><span class="sidebar-toggle-icon" aria-hidden="true">‹</span><span class="sidebar-toggle-text">最小化</span></button><span class="sidebar-rail-label" aria-hidden="true">分子分布</span></div>
       <div id="controls-body" class="sidebar-body">
       <div class="control-block series-control"><label for="series-select">表示する系列</label><select id="series-select" aria-describedby="series-note"><option value="legacy_marmoset">Marmoset / Coronal</option></select><p id="series-note" class="hint"></p></div>
+      <div id="height-control" class="control-block" hidden>
+        <label for="height-enabled" class="toggle-label"><span>切片の高さを調整（推定）</span><input type="checkbox" id="height-enabled" checked aria-describedby="height-note"></label>
+        <p id="height-note" class="hint" aria-live="polite"></p>
+      </div>
       <button type="button" id="if3d-open" aria-haspopup="dialog" hidden>免染 3D を開く</button>
       <fieldset id="channel-group" class="channel-group"><legend>表示する分子</legend>
         <label class="channel da"><input type="checkbox" name="channel" value="DA" checked><span class="swatch"></span><strong>DA</strong><small>Dopamine</small></label>
@@ -141,7 +145,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="../lib/excelio.js?v=2.42.0"></script>
-  <script src="../lib/version.js?v=2.66.5"></script>
+  <script src="../lib/version.js?v=2.67.0"></script>
   <script src="../lib/offline-config.js"></script>
   <script src="../lib/storage.js?v=2.57.0"></script>
   <script src="../lib/otsu.js"></script>
@@ -156,41 +160,42 @@
   <script src="../lib/cloud-config.js"></script>
   <script src="../lib/cloud.js?v=2.57.0"></script>
   <script src="../lib/project-sync.js?v=2.57.0"></script>
-  <script src="../lib/section-display.js?v=2.66.5"></script>
-  <script src="../lib/stain-levels.js?v=2.66.5"></script>
+  <script src="../lib/section-display.js?v=2.67.0"></script>
+  <script src="../lib/stain-levels.js?v=2.67.0"></script>
   <script src="../lib/section-edge-mask.js?v=2.44.0"></script>
   <script src="../lib/stack3d-high-value-mask.js?v=2.44.0"></script>
-  <script src="../lib/stack3d.js?v=2.66.5"></script>
+  <script src="../lib/stack3d.js?v=2.67.0"></script>
   <script src="../lib/section-outline.js"></script>
   <script src="../lib/section-navigation.js?v=2.51.0"></script>
   <script src="../lib/msi-st-pairs.js"></script>
-  <script src="../lib/section-gallery-data.js?v=2.66.5"></script>
-  <script src="../lib/section-gallery.js?v=2.66.5"></script>
+  <script src="../lib/section-gallery-data.js?v=2.67.0"></script>
+  <script src="../lib/section-gallery.js?v=2.67.0"></script>
   <script src="../lib/roi-distribution.js"></script>
   <script src="../lib/intensity-axis.js"></script>
   <script src="../lib/intensity-order.js"></script>
   <script src="../lib/intensity-boxplot.js"></script>
-  <script src="../lib/stack3d-analysis.js?v=2.66.5"></script>
-  <script src="../lib/stack3d-graph-normalization.js?v=2.66.5"></script>
+  <script src="../lib/stack3d-analysis.js?v=2.67.0"></script>
+  <script src="../lib/stack3d-graph-normalization.js?v=2.67.0"></script>
   <script src="../lib/stack3d-alignment.js"></script>
   <script src="../lib/stack3d-batch-alignment.js"></script>
   <script src="vendor/three-orbit.min.js"></script>
   <script src="brain-context.js"></script>
   <script src="roi.js"></script>
   <script src="section-outline.js"></script>
-  <script src="renderer.js?v=2.66.5"></script>
+  <script src="height.js?v=2.67.0"></script>
+  <script src="renderer.js?v=2.67.0"></script>
   <script src="panel-resize.js"></script>
   <script src="panel-collapse.js"></script>
   <script src="batch-alignment.js"></script>
   <script src="analysis-worker-client.js"></script>
-  <script src="analysis-resize.js?v=2.66.5"></script>
-  <script src="analysis.js?v=2.66.5"></script>
+  <script src="analysis-resize.js?v=2.67.0"></script>
+  <script src="analysis.js?v=2.67.0"></script>
   <script src="../lib/immuno-quant.js?v=2.60.0"></script>
   <script src="../lib/immuno-native.js?v=2.63.0"></script>
   <script src="../lib/immuno-stack.js?v=2.63.0"></script>
   <script src="../lib/immuno-pose.js?v=2.58.0"></script>
   <script src="../lib/immuno-view.js?v=2.63.0"></script>
-  <script src="immuno-renderer.js?v=2.66.5"></script>
+  <script src="immuno-renderer.js?v=2.67.0"></script>
   <script src="../lib/immuno-mip.js?v=2.63.0"></script>
   <script src="../lib/immuno-pixel-export.js?v=2.60.0"></script>
   <script src="../viewer/immuno-canvas.js?v=2.63.0"></script>
@@ -199,6 +204,6 @@
   <script src="immuno-comparison.js?v=2.60.0"></script>
   <script src="immuno-local.js?v=2.63.0"></script>
   <script src="immuno-dialog.js?v=2.63.0"></script>
-  <script src="app.js?v=2.66.5"></script>
+  <script src="app.js?v=2.67.0"></script>
 </body>
 </html>

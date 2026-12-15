@@ -91,6 +91,23 @@
     }
     syncWarning(messages);
   }
+  function showHeightStatus() {
+    const box = $('height-control'), current = sections[selected];
+    if (!box) return;
+    const offsets = sections.map(s => global.StackHeight?.lookup(s) ?? null);
+    box.hidden = !offsets.some(d => d !== null);
+    if (box.hidden || !current) return;
+    const enabled = $('height-enabled').checked, y = offsets[selected];
+    const label = y == null ? '対象外' : y === 0 ? '移動なし' :
+      (y > 0 ? '上へ ' : '下へ ') + Math.abs(y).toFixed(2) + (pixelSeries() ? ' px' : ' mm');
+    $('height-note').textContent = enabled ?
+      current.name + ' · ' + label + '。' + offsets.filter(Boolean).length + '枚の高さを表示時に調整。解剖学的位置は未確定です。' :
+      '高さ調整はオフです。元の配置と手動調整を表示しています。';
+  }
+  $('height-enabled')?.addEventListener('change', () => {
+    renderer?.setHeightEnabled?.($('height-enabled').checked);
+    showHeightStatus();
+  });
   function placementStatus(section) {
     return staleSections.get(section.id) || (pixelSeries() ? '保存済みの剛体配置を表示中です。単位は画像pixelです。' : batchAlignmentUI?.active
       ? '一括操作中です。上の一括操作で採用・保存してください。' : dirtyPlacements.has(section.id)
@@ -538,7 +555,7 @@
       loadedFolderFingerprint = JSON.stringify(source.folders);
       if (!sections.length) {
         analysisUI?.setSections();
-        renderer?.setSections([]); $('section-list').replaceChildren(); replacePreview($('section-preview'), null, '切片を選択してください');
+        renderer?.setSections([]); showHeightStatus(); $('section-list').replaceChildren(); replacePreview($('section-preview'), null, '切片を選択してください');
         $('section-name').textContent = '—'; $('section-metadata').textContent = ''; $('section-status').textContent = '';
         emptyState(source.blocked || (source.projects.length ? '切片を読み込めませんでした' : 'この系列に表示する切片がありません'));
         setImmunoEntry(source.projects);
@@ -555,7 +572,7 @@
       if (queryIndex >= 0) selected = queryIndex;
       $('dataset-count').textContent = `${sections.length} sections`;
       if (!renderer) { try { renderer = Stack3DRenderer.createRenderer($('scene'), { onSelect: selectSection, onError: renderError }); } catch (error) { renderError(error); } }
-      renderer?.setSections(sections); renderer?.setHiddenSections(hiddenSectionIds);
+      renderer?.setSections(sections); renderer?.setHeightEnabled?.($('height-enabled')?.checked !== false); renderer?.setHiddenSections(hiddenSectionIds);
       renderer?.setSpacing(finite($('spacing').value, defaultSpacing())); renderer?.setOpacity(finite($('opacity').value, 0.55));
       renderer?.setHeOverlay({ visible: false }); renderer?.setRoiOverlay(roiOptions()); renderer?.setBrainContext(brainOptions());
       renderer?.setSectionOutlines(sectionOutlineOptions());
@@ -737,6 +754,7 @@
     const nextSelected = Math.max(0, Math.min(sections.length - 1, Math.round(Number(index) || 0)));
     if (nextSelected !== selected) cancelAlignment();
     selected = nextSelected; const section = sections[selected];
+    showHeightStatus();
     if (cutAfter) $('range-end').value = selected + 1;
     if (selected + 1 < Number($('range-start').value)) $('range-start').value = selected + 1;
     if (selected + 1 > Number($('range-end').value)) $('range-end').value = selected + 1;
