@@ -49,12 +49,14 @@
         { id: 'legacy_marmoset', species: 'marmoset' };
     }
     function isMouse() { return series.species === 'mouse'; }
+    function isSet3() { return global.SectionDisplay?.isSet3?.(series) === true; }
+    const set3 = global.SectionDisplay?.SET3;
     function isSagittal() {
       return series.species === 'marmoset' && (series.plane === 'sagittal' || series.id === 'legacy_marmoset_sagittal');
     }
     function restore() {
       Object.assign(state, { mode: 'selected', scope: 'all', sectionIds: [],
-        roiNames: [], allRois: true, singleRoi: '', activeMolecule: isMouse() ? MOUSE_DEFAULT : 'DA',
+        roiNames: [], allRois: !isSet3(), singleRoi: '', activeMolecule: isMouse() ? MOUSE_DEFAULT : 'DA',
         axisMode: 'auto', sortOrder: 'median', toolbarMinimized: false, seriesId: series.id, sampleScope: 'roi',
         valueMode: isSagittal() ? 'normalized' : 'raw' });
       try {
@@ -63,13 +65,13 @@
         if (saved && MODES.includes(saved.mode)) {
           // Older mouse sessions describe the fixed whole-image comparison,
           // not a user-selected ROI mode. Keep their display preferences only.
-          if (!isMouse() || saved.sampleScope === 'roi') {
+          if (!isSet3() && (!isMouse() || saved.sampleScope === 'roi')) {
             state.mode = saved.mode; state.scope = saved.scope === 'ids' ? 'ids' : 'all';
             state.sectionIds = Array.isArray(saved.sectionIds) ? [...new Set(saved.sectionIds.filter(id => typeof id === 'string'))] : [];
             state.roiNames = Array.isArray(saved.roiNames) ? [...new Set(saved.roiNames.filter(name => typeof name === 'string'))] : [];
             state.allRois = saved.allRois !== false; state.singleRoi = typeof saved.singleRoi === 'string' ? saved.singleRoi : '';
           }
-          const choices = isMouse() ? global.Stack3D?.MOUSE_ANALYTES || [] : CHANNELS;
+          const choices = isSet3() ? set3.channels : isMouse() ? global.Stack3D?.MOUSE_ANALYTES || [] : CHANNELS;
           if (choices.includes(saved.activeMolecule)) state.activeMolecule = saved.activeMolecule;
           state.axisMode = saved.axisMode === 'full' ? 'full' : 'auto'; state.toolbarMinimized = saved.toolbarMinimized === true;
           state.sortOrder = saved.sortOrder === 'mean' ? 'mean' : 'median';
@@ -98,8 +100,9 @@
     const $ = id => root.querySelector('#' + id);
     const modeButtons = [...root.querySelectorAll('[data-analysis-mode]')];
     function buildMolecules() {
-      channelIds = isMouse() ? global.Stack3D.analytesFor(sections) : CHANNELS.slice();
+      channelIds = isMouse() || isSet3() ? global.Stack3D.analytesFor(sections) : CHANNELS.slice();
       if (isMouse() && !channelIds.length) channelIds = Array.from(global.Stack3D.MOUSE_ANALYTES || []);
+      if (isSet3() && !channelIds.length) channelIds = set3.channels.slice();
       const tabs = root.querySelector('.analysis-molecule-tabs');
       tabs.replaceChildren(element('span', 'analysis-molecule-label', '表示する分子')); $('analysis-molecule-select').replaceChildren();
       moleculeButtons = channelIds.map(channel => {
@@ -107,10 +110,11 @@
         button.setAttribute('aria-controls', 'analysis-charts');
         const dot = element('i', 'analysis-molecule-dot'); dot.dataset.channel = channel; dot.setAttribute('aria-hidden', 'true');
         const color = global.Stack3D?.COLORS?.[channel]; if (color) dot.style.backgroundColor = `rgb(${color.join(',')})`;
-        button.append(dot, element('strong', '', channel));
-        if (CHANNEL_NAMES[channel]) button.append(element('span', 'analysis-molecule-name', CHANNEL_NAMES[channel]));
+        const label = isSet3() ? set3.labels[channel] : channel;
+        button.append(dot, element('strong', '', label));
+        if (!isSet3() && CHANNEL_NAMES[channel]) button.append(element('span', 'analysis-molecule-name', CHANNEL_NAMES[channel]));
         if (channel === MOUSE_STANDARD) button.append(element('span', 'analysis-molecule-name', 'raw QC'));
-        tabs.append(button); $('analysis-molecule-select').append(new Option(channel + (channel === MOUSE_STANDARD ? ' (raw QC)' : ''), channel));
+        tabs.append(button); $('analysis-molecule-select').append(new Option(label + (channel === MOUSE_STANDARD ? ' (raw QC)' : ''), channel));
         return button;
       });
       root.classList.toggle('analysis-mouse', isMouse());
@@ -134,6 +138,7 @@
       return state.scope === 'all' ? sections.map(section => section.id) : sections.filter(section => state.sectionIds.includes(section.id)).map(section => section.id);
     }
     function currentOptions() {
+      if (isSet3()) return { channels: channelIds.slice(), valueMode: 'raw', sampleScope: 'roi' };
       const value = options.getOptions() || {};
       const valueMode = (isSagittal() ? state.valueMode : value.mode) === 'normalized' ? 'normalized' : 'raw';
       return { channels: isMouse()
@@ -196,7 +201,7 @@
       const mode = { selected: '選択切片', 'by-section': '切片ごとに比較', pooled: '同名領域を統合' }[state.mode];
       // Use committed selection IDs, never the editable (possibly unapplied) input.
       const target = state.mode === 'selected' ? selectedSection()?.name || '対象なし' : numbers.length ? `一覧 ${rangeText(numbers)} · ${numbers.length}切片` : '対象なし';
-      const summary = `${mode} · ${target} · ${currentOptions().valueMode === 'normalized' ? '補正値' : '原値'}`;
+      const summary = `${mode} · ${target} · ${isSet3() ? set3.qc : currentOptions().valueMode === 'normalized' ? '補正値' : '原値'}`;
       $('analysis-mini-summary').textContent = summary; $('analysis-mini-summary').title = summary;
       updateExportControls();
     }
@@ -204,6 +209,7 @@
       return state.result?.channels.find(channel => channel.key === state.activeMolecule);
     }
     function exportBlockReason() {
+      if (isSet3()) return '登録確認用の表示に限ります。';
       if (disposed || !initialized || state.loading || calculationPending || controller || frame) return '読込・集計が完了してからExcel出力できます。';
       if (stale) return '登録データが更新されています。「再読込」後にExcel出力してください。';
       if (!exportChannel()?.groups.length) return '表示中の分子の集計結果がありません。';
@@ -214,6 +220,7 @@
     function updateExportControls() {
       const reason = exportBlockReason();
       for (const id of ['analysis-export-excel', 'analysis-mini-export-excel']) {
+        $(id).hidden = isSet3();
         $(id).disabled = !!reason; $(id).title = reason || '表示中の分子のグラフ統計と集計条件をExcelに保存します。';
       }
     }
@@ -332,15 +339,21 @@
     }
     function updateControls() {
       const selectedMode = state.mode === 'selected', ids = targetIds(), opts = currentOptions();
-      for (const button of modeButtons) { button.setAttribute('aria-pressed', String(button.dataset.analysisMode === state.mode)); button.disabled = state.loading || !sections.length; }
+      const qc = isSet3();
+      for (const button of modeButtons) {
+        button.setAttribute('aria-pressed', String(button.dataset.analysisMode === state.mode));
+        button.hidden = qc && button.dataset.analysisMode !== 'selected';
+        button.disabled = button.hidden || state.loading || !sections.length;
+      }
+      root.querySelector('.analysis-range-controls').hidden = qc;
       for (const id of ['analysis-range', 'analysis-apply-range', 'analysis-all-sections', 'analysis-use-display']) $(id).disabled = selectedMode || state.loading || !sections.length;
       $('analysis-roi-checks').hidden = state.mode === 'by-section'; $('analysis-single-roi').hidden = state.mode !== 'by-section';
       for (const input of root.querySelectorAll('.analysis-roi-controls input,.analysis-roi-controls select')) input.disabled = state.loading || !sections.length;
-      $('analysis-value-badge').textContent = opts.valueMode === 'normalized'
+      $('analysis-value-badge').textContent = qc ? set3.qc : opts.valueMode === 'normalized'
         ? (isMouse() ? '5-HT-d4補正（相対比）' : isSagittal() && normalizationPreparation?.provenance?.transient ? '補正値（暫定）' : '補正値') : '原値';
-      $('analysis-pooling-note').textContent = state.mode === 'pooled' ? '全有効画素を統合（画素数による重み）' : state.mode === 'by-section' ? '同じ領域を切片ごとに比較' : '選択中の切片にある領域を比較';
-      $('analysis-sample-scope').hidden = !isMouse() && !isSagittal();
-      $('analysis-sample-scope').textContent = isSagittal()
+      $('analysis-pooling-note').textContent = qc ? '選択切片のROI登録確認' : state.mode === 'pooled' ? '全有効画素を統合（画素数による重み）' : state.mode === 'by-section' ? '同じ領域を切片ごとに比較' : '選択中の切片にある領域を比較';
+      $('analysis-sample-scope').hidden = !isMouse() && !isSagittal() && !qc;
+      $('analysis-sample-scope').textContent = qc ? set3.warning : isSagittal()
         ? '3Dと図は、それぞれ原値・補正値を選べます。図の分子・表示値・ROIは、このパネルで独立して選べます。'
         : `ROI内の有効画素を集計します。切片・領域は「集計条件を変更」で選択できます。3Dの領域表示・閾値・分子のチェックとは独立しています。${options.getOptions()?.outerEdgeWidth === 2 ? 'ROI内なら3Dで非表示にした外側2画素も集計に含みます。' : ''}`;
       const correctionNote = normalizationNote();
@@ -464,7 +477,8 @@
       for (const channel of result.channels) {
         const groups = displayGroups(channel.groups);
         const card = element('section', 'analysis-molecule'); card.dataset.channel = channel.key; card.hidden = channel.key !== state.activeMolecule;
-        const heading = element('div', 'analysis-molecule-heading'); heading.append(element('strong', '', channel.name || channel.key), element('span', '', channel.unit || ''));
+        const title = isSet3() ? `${channel.name} · ${set3.qc}` : channel.name || channel.key;
+        const heading = element('div', 'analysis-molecule-heading'); heading.append(element('strong', '', title), element('span', '', channel.unit || ''));
         card.append(heading);
         if (channel.status === 'BLOCKED') card.append(element('p', 'analysis-unavailable', '補正値の集計を停止しました：' + reasons(channel.compatibility?.reasonCodes)));
         const warnings = new Set(channel.groups.flatMap(group => group.warnings || []));
@@ -493,7 +507,7 @@
           const geometry = global.IntensityBoxPlot.draw(canvas, { width, height: plotHeight(pages), fitWidth: true, compactTitle: true,
             fullLabels: true, showCounts: false, maxBitmapDimension: 16384, maxBitmapPixels: 16777216,
             domain: state.axisMode === 'auto' ? channel.plot?.autoDomain : undefined,
-            title: channel.name || channel.key, unit: channel.unit, highlightRoiKey: highlight, rois,
+            title, unit: channel.unit, highlightRoiKey: highlight, rois,
             onSelect: state.mode === 'by-section' && typeof options.onSelect === 'function' ? key => {
               const group = groups.find(item => item.key === key); if (group?.sectionId) options.onSelect(group.sectionId);
             } : undefined });
@@ -555,7 +569,7 @@
         setError(''); syncRangeInput(); updateRois(); schedule(); return true;
       } catch (error) { setError(error.message); return false; }
     }
-    for (const button of modeButtons) listen(button, 'click', () => { state.mode = button.dataset.analysisMode; updateRois(); schedule(); });
+    for (const button of modeButtons) listen(button, 'click', () => { if (button.disabled) return; state.mode = button.dataset.analysisMode; updateRois(); schedule(); });
     listen(root.querySelector('.analysis-molecule-tabs'), 'click', event => {
       const button = event.target.closest('button[data-analysis-molecule]');
       if (button && !button.disabled) setActiveMolecule(button.dataset.analysisMolecule);
@@ -595,6 +609,8 @@
         cancel();
         const loaded = options.getSections() || [];
         syncSeries(loaded);
+        layout?.setRegistrationLayout?.(isSet3());
+        root.querySelector('#analysis-title').textContent = isSet3() ? 'ROI · 登録確認' : 'INTENSITY BOX PLOT';
         // Placement saves can replace the live project object with a newer ROI.
         // Keep the loaded geometry/profile metadata paired with its loaded rasters.
         const snapshot = section => ({ ...section,

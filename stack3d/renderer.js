@@ -239,7 +239,7 @@
     }
     function syncBrainContext() {
       if (!entries.length) { releaseBrainContext(); return; }
-      if (entries.some(entry => entry.descriptor.coordinateMode === 'pixel' ||
+      if (entries.some(entry => global.SectionDisplay?.isSet3?.(entry.descriptor) || entry.descriptor.coordinateMode === 'pixel' ||
           global.Stack3D.seriesOf(entry.descriptor).species !== 'marmoset' ||
           global.Stack3D.seriesOf(entry.descriptor).plane === 'sagittal')) {
         brainVisible = false; releaseBrainContext(); return;
@@ -301,7 +301,8 @@
       if (brainVisible && brainOpacity > 0 && brainContext) box.union(brainContext.getBounds());
       const center = box.getCenter(new T.Vector3()), radius = Math.max(box.getSize(new T.Vector3()).length() / 2, 1);
       const vertical = camera.fov * RAD / 2, horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-      const distance = radius / Math.sin(Math.min(vertical, horizontal)) * 1.12;
+      const isRegistration = global.SectionDisplay?.isSet3?.(entries[0]?.descriptor);
+      const distance = radius / Math.sin(Math.min(vertical, horizontal)) * (isRegistration ? 0.86 : 1.12);
       camera.zoom = 1; camera.position.copy(center).add(new T.Vector3(0.82, 0.45, 1.25).normalize().multiplyScalar(distance));
       camera.up.set(0, 1, 0); controls.target.copy(center); camera.near = Math.max(0.001, distance / 10000); camera.far = Math.max(10000, distance * 20);
       camera.updateProjectionMatrix(); controls.update(); controls.saveState(); viewSet = entries.length > 0; scheduleRender();
@@ -365,7 +366,8 @@
       if (disposed || contextLost) throw new Error('3D描画を利用できないため画像を保存できません。');
       render();
       const pixelMode = entries.some(entry => entry.descriptor.coordinateMode === 'pixel');
-      if (!pixelMode && (!brainVisible || brainOpacity <= 0 || !brainContext)) return canvas.toDataURL('image/png');
+      const qc = global.SectionDisplay?.isSet3?.(entries[0]?.descriptor) && global.SectionDisplay.SET3;
+      if (!qc && !pixelMode && (!brainVisible || brainOpacity <= 0 || !brainContext)) return canvas.toDataURL('image/png');
       // The DOM badge is not part of the WebGL canvas. Bake the schematic
       // qualification into exported images so it survives sharing/cropping
       // of the surrounding application controls.
@@ -374,13 +376,13 @@
       if (!context) throw new Error('画像保存用の描画を開始できません。');
       context.drawImage(canvas, 0, 0);
       const fontSize = Math.max(12, Math.round(Math.min(output.width, output.height) / 48));
-      const padding = Math.round(fontSize * 0.7), label = pixelMode
+      const padding = Math.round(fontSize * 0.7), label = qc ? `${qc.name} · ${qc.qc} · 測定番号順の仮配置` : pixelMode
         ? 'PIXEL COORDINATES / PHYSICAL SPACING UNKNOWN' : 'SCHEMATIC / NOT REGISTERED';
       context.font = `600 ${fontSize}px sans-serif`;
       const width = Math.ceil(context.measureText(label).width) + padding * 2, height = fontSize + padding * 2;
       context.fillStyle = 'rgba(11, 20, 32, 0.88)'; context.fillRect(padding, output.height - height - padding, width, height);
       context.fillStyle = '#c8d8e5'; context.textBaseline = 'middle';
-      context.fillText(label, padding * 2, output.height - height / 2 - padding);
+      context.fillText(label, padding * 2, output.height - height / 2 - padding, Math.max(1, output.width - padding * 4));
       return output.toDataURL('image/png');
     }
     function setOpacity(value) { opacity = Math.max(0, Math.min(1, finite(value, opacity))); for (const entry of entries) entry.mesh.material.opacity = opacity; scheduleRender(); }

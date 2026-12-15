@@ -17,7 +17,10 @@
     set(key, value) { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (_) {} }
   };
   const query = new URLSearchParams(location.search);
+  const { SET3, isSet3 } = global.SectionDisplay, defaultTitle = document.title;
   let activeSeries = query.get('series') || session.get('atlas-stack3d-active-series') || 'legacy_marmoset';
+  const set3Series = () => isSet3(activeSeries);
+  const labelOf = name => Stack3D.analyteLabel(name, activeSeries);
   let availableSeries = [];
   const seriesKey = key => `${key}:${activeSeries}`;
   // Retain the legacy slot for its single legacy series; every named series
@@ -27,8 +30,8 @@
   const pixelSeries = () => activeSeriesInfo().coordinateMode === 'pixel';
   const sagittalSeries = () => activeSeriesInfo().plane === 'sagittal';
   const marmosetSagittalSeries = () => activeSeriesInfo().species === 'marmoset' && sagittalSeries();
-  const brainContextAvailable = () => !pixelSeries() && !sagittalSeries() && activeSeriesInfo().species === 'marmoset';
-  const seriesLabel = info => info.id === 'legacy_marmoset' ? 'Marmoset / Coronal'
+  const brainContextAvailable = () => !set3Series() && !pixelSeries() && !sagittalSeries() && activeSeriesInfo().species === 'marmoset';
+  const seriesLabel = info => isSet3(info) ? SET3.name : info.id === 'legacy_marmoset' ? 'Marmoset / Coronal'
     : info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal'
     : `${info.species === 'mouse' ? 'Mouse' : 'Marmoset'} · ${info.name}`;
   const MOUSE_STANDARD = 'Serotonin-d4-DPP', MOUSE_RATIO_DISPLAY_VERSION = 1;
@@ -41,7 +44,7 @@
     sections.every(section => section.project?.normalization?.mode === 'pixel_ratio');
   const fixedMouseDisplay = () => activeSeries === 'mouse_tissue_1set' && pixelSeries() && mouseRatioSeries();
   const mouseRatioMode = () => mouseRatioSeries() && $('value-mode').value === 'normalized';
-  const valueModeLabel = () => $('value-mode').value === 'raw' ? '原値' : mouseRatioSeries() ? '5-HT-d4補正・相対比'
+  const valueModeLabel = () => set3Series() ? SET3.qc : $('value-mode').value === 'raw' ? '原値' : mouseRatioSeries() ? '5-HT-d4補正・相対比'
     : normalizationPreparation?.provenance?.transient ? '補正値（暫定）' : '補正値';
   const defaultSpacing = () => pixelSeries() ? finite(sections[0]?.project?.atlas?.displaySpacing, 2) : DEFAULT_SPACING;
   const viewState = () => session.get(viewKey());
@@ -183,7 +186,7 @@
     if (!persistent) noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 6500);
   }
   function options() {
-    return { mode: fixedMouseDisplay() ? 'normalized' : $('value-mode').value, outerEdgeWidth: fixedMouseDisplay() ? 2 : 0,
+    return { mode: set3Series() ? 'raw' : fixedMouseDisplay() ? 'normalized' : $('value-mode').value, outerEdgeWidth: fixedMouseDisplay() ? 2 : 0,
       ...(fixedMouseDisplay() ? { highValueFilter: { enabled: $('high-value-filter').checked,
         protectDepth: protectionDistance($('protection-distance').value) } } : {}),
       rangeMode: 'common', roiRegions: roiSelection.regions === null ? null : [...roiSelection.regions],
@@ -245,7 +248,7 @@
     }
     if (!view || !Array.isArray(view.ids) || view.ids.join('\n') !== sections.map(section => section.id).join('\n')) return;
     const saved = view.options || {};
-    $('value-mode').value = fixedMouseDisplay() || mouseRatioSeries() && view.mouseRatioDisplayVersion !== MOUSE_RATIO_DISPLAY_VERSION
+    $('value-mode').value = set3Series() ? 'raw' : fixedMouseDisplay() || mouseRatioSeries() && view.mouseRatioDisplayVersion !== MOUSE_RATIO_DISPLAY_VERSION
       ? 'normalized' : saved.mode === 'normalized' ? 'normalized' : 'raw';
     if (Array.isArray(saved.channels)) for (const input of document.querySelectorAll('input[name=channel]')) input.checked = saved.channels.includes(input.value);
     // A former raw d4-only QC view has no analyte in this fixed display.
@@ -268,7 +271,7 @@
       regions: savedRegions !== undefined ? savedRegions : legacyRegion ? [legacyRegion] : null,
       includeUnassigned: view.roi?.includeUnassigned ?? saved.roiIncludeUnassigned,
       legacyVisibleOnlyNames: view.roi?.legacyVisibleOnlyNames ?? saved.roiLegacyVisibleOnlyNames });
-    $('brain-visible').checked = view.brain?.visible === true;
+    $('brain-visible').checked = brainContextAvailable() && view.brain?.visible === true;
     $('brain-opacity').value = Math.max(0.02, Math.min(0.35, finite(view.brain?.opacity, 0.12)));
     $('section-outline-visible').checked = view.sectionOutlines?.visible !== false;
     $('section-outline-color').value = /^#[0-9a-f]{6}$/i.test(view.sectionOutlines?.color || '') ? view.sectionOutlines.color : '#ff3b30';
@@ -326,17 +329,19 @@
       const label = document.createElement('label'), input = document.createElement('input');
       const swatch = document.createElement('span'), text = document.createElement('strong');
       label.className = 'channel'; input.type = 'checkbox'; input.name = 'channel'; input.value = name; input.checked = true;
-      swatch.className = 'swatch'; text.textContent = Stack3D.analyteLabel(name) + (mouseRatioSeries() && name === MOUSE_STANDARD ? ' · raw QC' : '');
+      swatch.className = 'swatch'; text.textContent = labelOf(name) + (mouseRatioSeries() && name === MOUSE_STANDARD ? ' · raw QC' : '');
       const color = Stack3D.COLORS[name]; if (color) swatch.style.backgroundColor = `rgb(${color.join(',')})`;
       label.append(input, swatch, text); group.append(label);
     }
   }
   function configureSeriesView() {
-    const pixel = pixelSeries(), sagittal = sagittalSeries(), info = activeSeriesInfo();
+    const pixel = pixelSeries(), sagittal = sagittalSeries(), info = activeSeriesInfo(), qc = set3Series();
     const sagittalOrder = info.id === 'legacy_marmoset_sagittal' ? 'Sag名の数値順' : '登録された切片番号順';
     $('master-link').href = '../index.html?series=' + encodeURIComponent(activeSeries);
-    $('dataset-title').textContent = seriesLabel(info);
-    $('series-note').textContent = pixel
+    const title = qc ? `${SET3.name} · ${SET3.qc}` : seriesLabel(info);
+    document.title = qc ? `${title} · 測定番号順の仮配置` : defaultTitle;
+    $('dataset-title').textContent = title;
+    $('series-note').textContent = qc ? '測定番号順の仮配置です。解剖学的な方向と切片間の実距離は未確認です。' : pixel
       ? '確定した切片番号順。輪郭による剛体位置合わせ済み。画素サイズ・切片間隔の実寸は不明です。'
       : sagittal ? `${sagittalOrder}に表示します。解剖学的な並び方向と実際の切片間隔は未確定です。`
       : '選択した系列内の切片を表示します。';
@@ -348,31 +353,33 @@
     $('value-mode').querySelector('[value="normalized"]').textContent = mouseRatioSeries() ? '5-HT-d4補正 (相対比)' : '補正値';
     $('roi-visible').checked = true; $('roi-labels').checked = true; $('brain-visible').checked = false;
     $('brain-opacity').value = '0.12'; previewKind = 'MSI'; restoredCamera = null;
-    $('section-outline-visible').checked = true; $('section-outline-color').value = '#ff3b30'; $('section-outline-opacity').value = '0.8';
-    $('section-search').value = ''; $('section-search').placeholder = pixel ? '切片番号・C025…' : sagittal ? 'Sag_…' : 'Cor_…';
-    $('direction-label').textContent = pixel ? `切片番号 1 → ${sections.length}（解剖学的方向は未指定）`
+    $('section-outline-visible').checked = !qc; $('section-outline-color').value = '#ff3b30'; $('section-outline-opacity').value = '0.8';
+    $('section-search').value = ''; $('section-search').placeholder = qc ? 'O18_Cor_…' : pixel ? '切片番号・C025…' : sagittal ? 'Sag_…' : 'Cor_…';
+    $('direction-label').textContent = qc ? '測定番号順の仮配置（方向未確認）' : pixel ? `切片番号 1 → ${sections.length}（解剖学的方向は未指定）`
       : sagittal ? `${sagittalOrder}（解剖学的方向は未指定）` : '小脳側 → 嗅球側（初期視点）';
     $('scrubber-hint').textContent = pixel ? '表示：1番 ～ 選択した切片番号'
-      : sagittal ? '表示：一覧の先頭 ～ 選択断面' : '表示：小脳側 ～ 選択断面';
+      : sagittal || qc ? '表示：一覧の先頭 ～ 選択断面' : '表示：小脳側 ～ 選択断面';
     $('section-slider').title = pixel ? '選択番号より後の切片を隠します'
-      : sagittal ? '一覧で選択した断面より後の切片を隠します' : '選択した断面より後（嗅球側）の切片を隠します';
-    $('spacing-help').textContent = pixel ? '画像pixelを基準にした等間隔の表示です。実際の切片間隔ではありません。'
+      : sagittal || qc ? '一覧で選択した断面より後の切片を隠します' : '選択した断面より後（嗅球側）の切片を隠します';
+    $('spacing-help').textContent = qc ? '測定番号の差に応じた仮の表示間隔です。実際の切片間距離は未確認です。' : pixel ? '画像pixelを基準にした等間隔の表示です。実際の切片間隔ではありません。'
       : sagittal ? '切片順を表示上の間隔で並べます。実際の切片間距離や左右方向を表しません。' : '前後方向は切片順です。間隔は表示上の距離です。';
-    $('coordinate-note').textContent = pixel ? 'XY：画像pixel · Z：確定番号順。実寸は不明。'
+    $('coordinate-note').textContent = qc ? 'XY：各切片の画素サイズ · Z：測定番号の欠番を保持（仮配置）' : pixel ? 'XY：画像pixel · Z：確定番号順。実寸は不明。'
       : sagittal ? `XY：保存された画素サイズ · 積層：${sagittalOrder}（${info.id === 'legacy_marmoset_sagittal' ? '欠番を詰めた仮配置' : '登録番号の間隔を保持'}）`
       : 'XY：保存された画素サイズ · 前後：欠番を詰めた切片順';
-    $('brain-help').textContent = pixel ? 'この模式図はマーモセット用のため、マウス系列では利用できません。'
+    $('brain-visible').closest('.brain-controls').hidden = qc;
+    $('brain-help').textContent = qc ? '解剖学的な方向が未確認のため、模式図は使用しません。' : pixel ? 'この模式図はマーモセット用のため、マウス系列では利用できません。'
       : sagittal ? 'この模式図はコロナルの並び方向を前提にしているため、サジタル系列では利用できません。' : 'マーモセット脳の模式図です。実際の脳への位置合わせは行っていません。';
     buildChannels(); syncSeriesRestrictions(); syncRatioControls();
   }
   function syncRatioControls() {
-    const fixed = fixedMouseDisplay(), sagittal = marmosetSagittalSeries();
+    const fixed = fixedMouseDisplay(), sagittal = marmosetSagittalSeries(), qc = set3Series();
     if (fixed) $('value-mode').value = 'normalized';
-    $('value-mode').hidden = fixed; $('value-mode').disabled = busy || !sections.length || fixed;
-    $('value-mode-fixed').hidden = !fixed;
-    $('value-mode-fixed').textContent = '画素d4（従来）・外側2画素を非表示';
+    if (qc) $('value-mode').value = 'raw';
+    $('value-mode').hidden = fixed || qc; $('value-mode').disabled = busy || !sections.length || fixed || qc;
+    $('value-mode-fixed').hidden = !fixed && !qc;
+    $('value-mode-fixed').textContent = qc ? SET3.qc : '画素d4（従来）・外側2画素を非表示';
     $('value-mode-label').textContent = sagittal ? '3Dの表示値' : '表示値';
-    $('value-mode-label').htmlFor = fixed ? '' : 'value-mode';
+    $('value-mode-label').htmlFor = fixed || qc ? '' : 'value-mode';
     const ratioSeries = mouseRatioSeries(), ratio = mouseRatioMode();
     const standard = [...document.querySelectorAll('input[name=channel]')].find(input => input.value === MOUSE_STANDARD);
     if (standard) {
@@ -381,8 +388,8 @@
       standard.closest('label').hidden = fixed;
       standard.closest('label').title = ratio ? '内部標準のQC画像は「原値」に切り替えて表示できます。' : '';
     }
-    const help = $('value-mode-help'); help.hidden = !ratioSeries && !sagittal;
-    help.textContent = sagittal ? '3DとMSIプレビューの原値／補正値を選べます。図の値は Intensity Box Plot の「図の表示値」で独立して選べます。'
+    const help = $('value-mode-help'); help.hidden = !ratioSeries && !sagittal && !qc;
+    help.textContent = qc ? SET3.warning : sagittal ? '3DとMSIプレビューの原値／補正値を選べます。図の値は Intensity Box Plot の「図の表示値」で独立して選べます。'
       : fixed
       ? '各分子の原値 ÷ 同じ画素の Serotonin-d4-DPP（5-HT-d4）の原値。d4 > 0で計算する相対比で、濃度ではありません。測定範囲の外側2画素はMSI表示だけを非表示にします。内部の欠測穴は外周として扱いません。補正値・色の基準・箱ひげ図の集計対象は保持します。外周の信号を偽のピークと判断したものではありません。'
       : ratio
@@ -640,7 +647,7 @@
   async function repaint() {
     const generation = ++renderGeneration, loadToken = loadGeneration, seriesId = activeSeries, current = options(); updateLabels();
     const enabled = sections.filter(section => !hiddenSectionIds.has(section.id));
-    $('mode-label').textContent = current.channels.length ? current.channels.map(Stack3D.analyteLabel).join(' + ') : '分子を選択'; $('render-state').textContent = '表示を更新中…';
+    $('mode-label').textContent = current.channels.length ? current.channels.map(labelOf).join(' + ') : '分子を選択'; $('render-state').textContent = '表示を更新中…';
     $('save-image').disabled = true;
     if (current.rangeMode === 'common') {
       if (!commonRanges.has(current.mode)) commonRanges.set(current.mode, Stack3D.computeCommonRanges(enabled.map(section => displaySection(section, current.mode)), current.mode));
@@ -792,7 +799,7 @@
     const text = [valueModeLabel() + 'を表示'];
     if (fixedMouseDisplay()) text.push(`外側2画素を非表示（${status.edgeHiddenPixels ?? 0}画素）`);
     if (status.code === 'UNAVAILABLE') text[0] = status.message || '表示できる値がありません。分子・表示値を確認してください。'; else if (status.message) text.push(status.message);
-    if (status.unavailableChannels?.length && status.code !== 'UNAVAILABLE') text.push(`表示不可：${status.unavailableChannels.join('・')}`);
+    if (status.unavailableChannels?.length && status.code !== 'UNAVAILABLE') text.push(`表示不可：${status.unavailableChannels.map(labelOf).join('・')}`);
     if (options().mode === 'normalized' && status.code === 'PROVISIONAL') text.push(
       normalizationPreparation?.derivedSectionIds?.includes(section.id) ? '表示用に計算した暫定補正を使用' : '保存された暫定補正を使用');
     text.push(roiText);
@@ -846,7 +853,7 @@
     $('range-legend').replaceChildren(); const format = n => Number.isFinite(n) ? Number(n).toLocaleString('en-US', { maximumSignificantDigits: 4 }) : '—';
     for (const [name, range] of Object.entries(commonRanges.get(options().mode) || {})) {
       if (!range.memberIds?.length || !options().channels.includes(name)) continue;
-      const row = document.createElement('div'), label = document.createElement('span'), value = document.createElement('span'); row.className = 'range-row'; label.textContent = Stack3D.analyteLabel(name);
+      const row = document.createElement('div'), label = document.createElement('span'), value = document.createElement('span'); row.className = 'range-row'; label.textContent = labelOf(name);
       value.textContent = `${format(range.min)} – ${format(range.max)}${mouseRatioMode() ? ' (signal / d4)' : ''}`; row.append(label, value); $('range-legend').append(row);
     }
     if (options().mode === 'normalized' && options().rangeMode === 'common' && new Set(Object.values(commonRanges.get('normalized') || {}).flatMap(range => range.normalizationGroups || [])).size > 1) {

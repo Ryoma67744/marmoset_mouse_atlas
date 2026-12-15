@@ -12,10 +12,12 @@
     const layoutButtons = ['#analysis-layout-toggle', '#analysis-mini-layout-toggle'].map(selector => panel.querySelector(selector)).filter(Boolean);
     const viewport = scene.closest('.scene-viewport') || scene;
     const desktop = global.matchMedia('(min-width: 761px)');
-    let state = { height: 560, collapsed: false, expanded: false, layout: 'side', ratio: DEFAULT_RATIO, sideExpanded: false };
+    const defaultState = () => ({ height: 560, collapsed: false, expanded: false, layout: 'side', ratio: DEFAULT_RATIO, sideExpanded: false });
+    let state = defaultState(), storageKey = KEY;
     let focused = false, orientation = 'stacked', drag = null, disposed = false, observedSize = '';
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(KEY));
+    function restoreLayout() {
+      try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey));
       if (saved && typeof saved === 'object') {
         if (Number.isFinite(saved.height) && saved.height >= 200 && saved.height <= 3000) state.height = saved.height;
         state.collapsed = saved.collapsed === true; state.expanded = saved.expanded === true;
@@ -23,7 +25,9 @@
         if (Number.isFinite(saved.ratio) && saved.ratio > 0 && saved.ratio < 1) state.ratio = saved.ratio;
         state.sideExpanded = saved.sideExpanded === true;
       }
-    } catch (_) {}
+      } catch (_) {}
+    }
+    restoreLayout();
     const listeners = [];
     function listen(target, event, handler) { target.addEventListener(event, handler); listeners.push([target, event, handler]); }
     function bounds() {
@@ -35,7 +39,7 @@
       const maximum = Math.max(52, Math.floor(available - occupied - 260));
       return { min: Math.min(260, maximum), max: maximum };
     }
-    function save() { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (_) {} }
+    function save() { try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {} }
     function apply() {
       if (disposed) return;
       if (!desktop.matches || state.collapsed) focused = false;
@@ -164,6 +168,12 @@
     apply();
     return {
       getState: () => ({ ...state, focused, orientation }),
+      setRegistrationLayout(qc) {
+        const next = qc ? KEY + ':set3' : KEY;
+        if (next === storageKey) return;
+        end(); save(); focused = false; storageKey = next;
+        state = defaultState(); state.collapsed = !!qc; restoreLayout(); apply();
+      },
       setCollapsed(value) { end(); state.collapsed = !!value; apply(); save(); },
       dispose() {
         end(); save(); disposed = true; focused = false;

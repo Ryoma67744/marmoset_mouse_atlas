@@ -11,7 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../lib/version.js?v=2.63.0"></script>
+    <script src="../lib/version.js?v=2.66.4"></script>
     <script src="../lib/offline-config.js"></script>
     <script src="../lib/storage.js?v=2.57.0"></script>
     <script src="../lib/immuno-quant.js?v=2.60.0"></script>
@@ -47,11 +47,12 @@
     <script src="../lib/msi-st-pairs.js"></script>
     <script src="./section-navigation.js?v=2.51.0"></script>
     <link rel="stylesheet" href="./section-navigation.css">
-    <script src="../lib/section-display.js"></script>
+    <script src="../lib/section-display.js?v=2.66.4"></script>
+    <script src="../lib/stain-levels.js?v=2.66.4"></script>
     <script src="../lib/section-edge-mask.js"></script>
-    <script src="../lib/stack3d.js?v=2.51.0"></script>
-    <script src="../lib/section-gallery-data.js?v=2.56.0"></script>
-    <script src="../lib/section-gallery.js?v=2.37.1"></script>
+    <script src="../lib/stack3d.js?v=2.66.4"></script>
+    <script src="../lib/section-gallery-data.js?v=2.66.4"></script>
+    <script src="../lib/section-gallery.js?v=2.66.4"></script>
     <link rel="stylesheet" href="../lib/section-gallery.css?v=2.37.1">
     <style>
         html, body { margin: 0; padding: 0; overflow: hidden; height: 100vh; }
@@ -282,6 +283,40 @@
         #temporary-frame { flex:1; min-height:160px; overflow:auto; display:flex; background:#000; border-radius:6px; }
         #temporary-frame img { flex:none; display:block; margin:auto; height:auto; max-width:none; }
         #temporary-frame.fit img { max-height:100%; max-width:100%; object-fit:contain; }
+/* Same grid and control order for all species. Give the two images enough
+           room when the desktop is smaller than the original fixed-size layout. */
+        #viewer-layout { overflow:auto; }
+        #viewer-grid { min-height:585px; }
+        #viewer-grid > div:first-child { overflow:auto; }
+        #viewer-layout aside > div:has(#roi-list) > div:first-child { flex-wrap:wrap; }
+        #viewer-layout aside > div:has(#roi-list) h2 { flex-shrink:0; }
+        #viewer-layout aside > div:has(#roi-list) > div:first-child > div { flex-wrap:wrap; }
+        #viewer-layout aside { overflow-y:auto; }
+        #viewer-split { min-height:190px; }
+        #thumbnail-container.multi-stain { padding-bottom:3px; }
+        #thumbnail-container.multi-stain > [data-slot-number] { flex-shrink:0; min-width:105px; }
+        #value-display-status { overflow:auto; overflow-wrap:anywhere; }
+        @media(max-width:1699px) {
+          #viewer-layout > aside { min-width:clamp(184px,16vw,268px)!important; width:clamp(184px,16vw,268px)!important; min-height:585px; }
+          #viewer-grid { grid-template-columns:minmax(548px,1fr) clamp(290px,27vw,510px)!important; min-width:844px; }
+          #analysis-graph-content [aria-labelledby="graph-selection-label"] { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 6px; }
+          #analysis-graph-content select { min-width:0; max-width:100%; }
+          #viewer-grid #notes-panel { height:clamp(128px,19vh,192px); }
+          .thumb-rot-box { max-height:clamp(68px,10vh,136px); }
+          #viewer-grid #normalization-skipped-notice { font-size:12px; line-height:1.35; padding:4px 6px; }
+          #viewer-grid #value-display-status { max-height:52px; font-size:11px; line-height:1.35; }
+        }
+        @media(max-width:1100px) {
+          #viewer-layout > aside { min-width:155px!important; width:155px!important; }
+          #viewer-grid { grid-template-columns:minmax(415px,1fr) minmax(208px,25vw)!important; min-width:630px; min-height:697px; }
+          #viewer-split { min-height:210px; }
+          #viewer-grid #normalization-skipped-notice { font-size:11px; }
+          #viewer-grid #value-display-status { max-height:47px; }
+          #viewer-grid #notes-panel { height:156px; }
+          #viewer-grid #analysis-graph-content { overflow:auto; }
+          #viewer-grid #analysis-graph-content [aria-labelledby="graph-selection-label"] { display:flex; flex-wrap:wrap; gap:3px; }
+        }
+
     </style>
 </head>
 <body class="text-gray-800">
@@ -347,6 +382,12 @@
                     <svg class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0 3 3m-3-3-3 3M6.75 19.5a4.5 4.5 0 0 1-.41-8.98 4.5 4.5 0 0 1 8.08-3.13 4.5 4.5 0 0 1 6.58 5.61A3.75 3.75 0 0 1 19.5 19.5H6.75Z"/></svg>
                     <span id="cloud-save-label">クラウドに保存</span>
                 </button>
+                <span id="stain-tools" hidden>
+                    <span style="display:inline-flex;align-items:center;gap:9px;padding:4px 9px;background:#eff7f5;border:1px solid #b8d6cb;border-radius:5px;color:#155a52;font-size:12px">
+                      <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="参照染色のみ。全切片共通でAChEは1.40倍、ニッスルは1.25倍。外すと元表示に戻ります。"><input type="checkbox" id="stain-mode" checked>染色の明るさ</label>
+                      <a id="stain-save" download style="text-decoration:underline">染色PNG</a>
+                    </span>
+                </span>
                 <button id="save-png" class="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-700" title="表示中の画像をスケールバー付きの PNG で保存する (ズームは反映せず全体を書き出します)">
                     <svg class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909M18 9h.008v.008H18V9Zm2.25 9.75V5.25A2.25 2.25 0 0 0 18 3H6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 6 21h12a2.25 2.25 0 0 0 2.25-2.25Z"/></svg>
                     <span id="save-png-label">画像を保存</span>
@@ -367,7 +408,7 @@
         <div id="viewer-action-status" class="hidden text-xs px-4 py-2 bg-amber-50 text-amber-900 border-b shrink-0" role="status" aria-live="polite"></div>
 
         <!-- Three-column full-height layout -->
-        <div class="flex flex-1 overflow-hidden gap-1 p-1 min-h-0">
+        <div id="viewer-layout" class="flex flex-1 overflow-hidden gap-1 p-1 min-h-0">
 
             <!-- Left Column (280px): SPECIMEN + ROI LIST -->
             <aside class="flex flex-col gap-1 overflow-hidden" style="width:280px; min-width:280px;">
@@ -408,7 +449,7 @@
             </aside>
 
             <!-- Center + Right: CSS Grid (2×2) to align IMAGES and reference notes tops -->
-            <div class="flex-1 min-w-0 overflow-hidden" style="display:grid; grid-template-columns:1fr 650px; grid-template-rows:1fr auto; gap:4px;">
+            <div id="viewer-grid" class="flex-1 min-w-0 overflow-hidden" style="display:grid; grid-template-columns:1fr 650px; grid-template-rows:1fr auto; gap:4px;">
 
                 <!-- Row 1, Col 1: Image Viewer -->
                 <div class="bg-white p-2 rounded shadow-sm flex flex-col overflow-hidden min-h-0">
@@ -488,6 +529,8 @@
                             <select id="graph-select-2" class="text-xs border-gray-300 rounded py-0.5 px-1"></select>
                             <label for="graph-select-3">追加表示3</label>
                             <select id="graph-select-3" class="text-xs border-gray-300 rounded py-0.5 px-1"></select>
+                            <label hidden for="graph-select-4">追加表示4</label>
+                            <select hidden id="graph-select-4" class="text-xs border-gray-300 rounded py-0.5 px-1"></select>
                         </div>
                         <div class="flex items-center gap-1 text-xs mb-1 shrink-0 flex-wrap">
                             <label for="graph-sort">並び順</label>
@@ -676,9 +719,12 @@
             }
         }
         function normalizationProjectForEvaluation(project = currentProject) {
+            // Ignore stale correction profiles from imported copies without changing the saved record.
+            if (SectionDisplay.isSet3(project)) return { ...project, normalization: null, normalizationBinding: null };
             return viewerEffectiveNormalizationBinding && project ? { ...project, normalizationBinding: viewerEffectiveNormalizationBinding } : project;
         }
         function normalizationScopeLines() {
+            if (SectionDisplay.isSet3(currentProject)) return [];
             const profile = currentProject?.normalization, scope = profile?.scope;
             if (!profile) return [];
             if (isMousePixelRatio()) return ['同じ画素の各分子信号 / Serotonin-d4-DPP。切片係数や濃度換算は適用していません。'];
@@ -723,8 +769,12 @@
                 input.title = blocked ? '内部標準のQCは「原値」で表示します。サムネイルを押すと原値表示へ切り替わります。' : '内部標準の原値QCを表示';
             }
         }
-        function isNormalizationSkipped() { return !!window.Normalization?.isSkippedProfile(currentProject?.normalization); }
-        function skippedNormalizationNotice() { return '内部標準なし・未補正（生値表示）'; }
+        function isNormalizationSkipped() {
+            return SectionDisplay.isSet3(currentProject) || !!window.Normalization?.isSkippedProfile(currentProject?.normalization);
+        }
+        function skippedNormalizationNotice() {
+            return SectionDisplay.isSet3(currentProject) ? 'Marmoset_Set3_18O　未補正・登録確認用。標識率や濃度の定量、切片間比較はできません。' : '内部標準なし・未補正（生値表示）';
+        }
         function isCorrectedChannel(channel) { return !!window.Normalization?.isCorrectedChannel(channel); }
         function showsAbsoluteQuantification() {
             const profile = currentProject?.normalization;
@@ -732,6 +782,7 @@
         }
         function channelUnit(key) {
             if (!valueRasters[key]) return '画像輝度（定量不可）';
+            if (SectionDisplay.isSet3(currentProject)) return '生信号 (a.u.・未補正QC)';
             if (isNormalizationSkipped()) return '生信号 (a.u.; 内部標準なし・未補正)';
             if (isMouseStandard(key)) return '生信号 (a.u.; 5-HT-d4 raw QC)';
             if (valueDisplay.mode === 'raw') return '生信号 (a.u.)';
@@ -848,7 +899,10 @@
             if (skipped) valueDisplay.mode = 'raw';
             syncMouseRatioLayers();
             const skippedNotice = document.getElementById('normalization-skipped-notice');
-            if (skippedNotice) skippedNotice.hidden = !skipped;
+            if (skippedNotice) {
+                skippedNotice.hidden = !skipped;
+                skippedNotice.textContent = skippedNormalizationNotice();
+            }
             for (const mode of ['raw', 'normalized']) {
                 const button = document.getElementById('value-' + mode);
                 if (!button) continue;
@@ -867,7 +921,9 @@
             if (viewerRefreshNotice) lines.unshift(viewerRefreshNotice);
             if (viewerSaveConflict) lines.unshift('⚠ 保存を停止しました：別タブの更新または保存エラーを検出しました。編集中の内容はこの画面に保持しています。再読み込みすると未保存の編集が失われるため、内容を確認してください。');
             const profile = currentProject?.normalization;
-            if (skipped) {
+            if (SectionDisplay.isSet3(currentProject)) {
+                lines.push(SectionDisplay.SET3.name + ' / d4補正なし・Otsuなし');
+            } else if (skipped) {
                 lines.push(skippedNormalizationNotice() + '：d4-5-HTがないため、このデータの補正をスキップしました。');
                 if (normalizationEvaluation?.reasonCodes?.length) lines.push(normalizationReasons(normalizationEvaluation.reasonCodes));
             } else if (isMousePixelRatio()) {
@@ -1019,6 +1075,7 @@
             if (!key || !key.toUpperCase().startsWith('MSI_')) return null;
             const molecule = currentProject?.molecules?.find(m => m.key === key);
             const compound = molecule?.analyteId || key.replace(/^MSI_/i, '');
+            if (SectionDisplay.isSet3(currentProject)) return SectionDisplay.COLORS[compound] || null;
             return MSI_COMPOUND_COLORS[compound] || null;
         }
         // New pixel-coordinate series use their native raster orientation.
@@ -1153,7 +1210,8 @@
                     return formatDisplayName(key) + ': ' + channelUnit(key) + ' / ' + rangeStrategyLabel(settings?.displayWindow?.strategy) + ' / range [' + settings?.vmin + ', ' + settings?.vmax + ']' + ' / 表示範囲外 ' + (100 * (settings?.displayWindow?.clippedFraction || 0)).toFixed(2) + '%' + (settings?.displayWindow?.groupId ? ' / Group ' + settings.displayWindow.groupId : '');
                 }),
                 otsuState.applied ? 'Otsu ON / 判定可能画素の非表示 ' + (otsuState.record?.nOriginal ? (100 * otsuState.record.nRemoved / otsuState.record.nOriginal).toFixed(1) : '0.0') + '% / 未判定は表示維持 / ROI・Excel の解析値への影響なし' : 'Otsu OFF / ROI・Excel の解析値への影響なし',
-                '灰色: 測定済み・算出不可 / 透明: 未測定 / Profile: ' + (currentProject?.normalization?.id || '未設定') + ' rev.' + (currentProject?.normalization?.revision || '—'),
+                SectionDisplay.isSet3(currentProject) ? SectionDisplay.SET3.name + ' / ' + currentProject.displayName + ' / 透明: 未測定' :
+                    '灰色: 測定済み・算出不可 / 透明: 未測定 / Profile: ' + (currentProject?.normalization?.id || '未設定') + ' rev.' + (currentProject?.normalization?.revision || '—'),
                 ...normalizationScopeLines(),
             ];
             const measure = annotated.getContext('2d');
@@ -1253,7 +1311,8 @@
             const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
             const width = source.width * c + source.height * s;
             const height = source.width * s + source.height * c;
-            const scale = Math.min(1, 512 / Math.max(width, height));
+            const oblique = SectionDisplay.isSet3(currentProject) && Math.min(c, s) > 1e-8;
+            const scale = Math.min(oblique ? 3 : 1, 512 / Math.max(width, height));
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.ceil(width * scale - 1e-9));
             canvas.height = Math.max(1, Math.ceil(height * scale - 1e-9));
@@ -2362,25 +2421,54 @@ function loadAllImages() {
 
         // ギャラリーと同じ読み込みキューを使い、同じ原本の同時読み込みをまとめる。
         // 原寸画像は表示中の1枚のみ残す。プレビューは編集・保存の対象にしない。
+// Display derivatives never enter project.images or the analysis buffers.
+        const stainBox=document.getElementById('stain-mode'),stainSave=document.getElementById('stain-save');
+        const stainTools=document.getElementById('stain-tools');
+        let shownStain=null;
+        stainBox.checked=StainLevels.enabled();
+        function setStainUI(){
+            const on=stainBox.checked;
+            for(const ref of referenceImages.values()){
+                if(!ref.preview)continue;
+                if(ref.thumb)ref.thumb.src=(on && ref.litPreview)||ref.preview;
+            }
+            if(!shownStain)return;
+            const {image,source,ref,level}=shownStain;
+            image.src=on?shownStain.adjusted:source;
+            document.getElementById('ref-caption').textContent=ref.label+(on?'　'+level.label:'　元表示');
+            stainSave.href=image.src;
+            stainSave.download=on?level.name:level.name.replace(/_linear_\d+\.png$/,'_original.png');
+            stainSave.title=(on?'表示調整済み':'元表示')+'の染色画像を原寸PNGで保存';
+            stainTools.hidden=false;
+        }
+        stainBox.addEventListener('change',()=>{StainLevels.remember(stainBox.checked);setStainUI()});
+        function clearStainUI(){
+            shownStain=null;stainTools.hidden=true;stainSave.removeAttribute('href');
+        }
         function loadReference(ref) {
             if (ref.pending) return ref.pending;
             const section = { project: currentProject, _storage: ProjectStorage, _images: new Map() };
-            ref.pending = Stack3D.loadReferenceImage(section, ref.key).then(image => {
+            ref.pending = Stack3D.loadReferenceImage(section, ref.key).then(async image => {
                 if (!image) throw new Error('画像データが見つかりません。');
+                const level=await StainLevels.present(section.project,ref.key,image);
                 if (!ref.preview) {
-                    const scale = Math.min(1, 320 / Math.max(image.naturalWidth, image.naturalHeight));
-                    const canvas = document.createElement('canvas');
-                    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-                    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-                    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-                    ref.preview = canvas.toDataURL();
-                    // 生成待ちの画像を先にクリックした場合も、その場でサムネイルを更新する。
-                    if (ref.thumb) {
-                        ref.thumb.alt = ref.label;
-                        ref.thumb.src = ref.preview;
+                    const scale = Math.min(1,320/Math.max(image.naturalWidth,image.naturalHeight));
+                    const canvas=document.createElement('canvas');
+                    canvas.width=Math.max(1, Math.round(image.naturalWidth*scale));
+                    canvas.height=Math.max(1, Math.round(image.naturalHeight*scale));
+                    const ctx=canvas.getContext('2d');
+                    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+                    ref.preview=canvas.toDataURL();
+                    if(level){
+                        ctx.drawImage(level.canvas,0,0,canvas.width,canvas.height);
+                        ref.litPreview=canvas.toDataURL();
+                    }
+                    if(ref.thumb){
+                        ref.thumb.alt=ref.label;
+                        ref.thumb.src=(stainBox.checked && ref.litPreview)||ref.preview;
                     }
                 }
-                return image.src;
+                return {src:image.src,level};
             }).finally(() => {
                 Stack3D.releaseSection(section);
                 ref.pending = null;
@@ -2388,9 +2476,18 @@ function loadAllImages() {
             return ref.pending;
         }
 
+
         // 先頭が破損・欠落しても、次の読み込める参照画像を初期表示する。
+        function referencePreference() {
+            return 'atlas-reference-label:' + (currentProject?.atlas?.seriesId || currentProject?.folderId || '');
+        }
         async function initializeRefPane() {
-            for (const key of referenceImages.keys()) {
+            const keys = [...referenceImages.keys()];
+            let wanted = '';
+            try { wanted = sessionStorage.getItem(referencePreference()); } catch {}
+            const k = keys.find(key => referenceImages.get(key)?.label === wanted);
+            if (k) keys.unshift(...keys.splice(keys.indexOf(k), 1));
+            for (const key of keys) {
                 if (await setRefPane(key)) return;
                 referenceImages.delete(key);
             }
@@ -2402,6 +2499,7 @@ function loadAllImages() {
         async function setRefPane(key) {
             const ref = referenceImages.get(key);
             if (!ref) return false;
+            clearStainUI();
             const request = ++refRequest;
             activeRefKey = key;
             markRefThumb();
@@ -2412,10 +2510,16 @@ function loadAllImages() {
             img.removeAttribute('src');
             cap.textContent = ref.label + '（読み込み中…）';
             try {
-                const src = await loadReference(ref);
+                const {src,level} = await loadReference(ref);
                 if (request !== refRequest) return false;
-                img.src = src;
-                cap.textContent = ref.label;
+                if (level) {
+                    shownStain={image:img,source:src,ref,level:{label:level.label,name:level.name},adjusted:level.canvas.toDataURL('image/png')};
+                    setStainUI();
+                } else {
+                    img.src=src;
+                    cap.textContent=ref.label+(SectionDisplay.isSet3(currentProject)?'　元表示':'');
+                }
+                try { sessionStorage.setItem(referencePreference(),ref.label); } catch {}
                 document.getElementById('atlas-pane').classList.remove('hidden');
                 return true;
             } catch (error) {
@@ -2464,12 +2568,9 @@ function loadAllImages() {
 
             // 実画像のみ残す。 "No Image" placeholder はユーザー要件により描画しない。
             // 参照画像 (Atlas → 免疫染色) が一番左。以降はこれまでどおり HE → IF → MSI。
-            const rawSlots = [
-                heKeys[0] || null, ifKeys[0] || null, ifKeys[1] || null, ifKeys[2] || null,
-                ...msiKeys
-            ];
+            const rawSlots = [...heKeys, ...ifKeys, ...msiKeys];
             const slots = [...referenceImages.keys(), ...rawSlots.filter(key => key && atlasData.images[key])];
-            container.classList.toggle('multi-stain', [...referenceImages.keys()].filter(ImmunoImages.isKey).length > 1);
+            container.classList.toggle('multi-stain', referenceImages.size > 1 || slots.length > 6);
 
             if (slots.length === 0) {
                 container.innerHTML = '<p class="text-gray-500 text-xs">No images found.</p>';
@@ -2493,7 +2594,7 @@ function loadAllImages() {
 
                 const thumb = document.createElement('img');
                 const ref = referenceImages.get(key);
-                const src = ref ? ref.preview : atlasData.images[key];
+                const src = ref ? ((stainBox.checked && ref.litPreview)||ref.preview) : atlasData.images[key];
                 if (src) thumb.src = src;
                 thumb.alt = formatDisplayName(key);
                 thumb.className = 'thumbnail';
@@ -2558,7 +2659,7 @@ function loadAllImages() {
                     titleOverlay.appendChild(dot);
                 }
                 const titleText = document.createElement('span');
-                if (ref) titleText.className = 'ref-label';
+                if (ref) { titleText.className = 'ref-label'; titleText.title = ref.label; }
                 titleText.textContent = formatDisplayName(key) + (isMouseStandard(key) ? ' · raw QC' : '');
                 titleOverlay.appendChild(titleText);
                 slotWrapper.appendChild(titleOverlay);
@@ -2887,10 +2988,16 @@ function loadAllImages() {
             });
         }
 
+        function graphSelectors() {
+            const count = SectionDisplay.isSet3(currentProject) ? 4 : 3;
+            return Array.from({ length: count }, (_, i) => document.getElementById('graph-select-' + (i + 1)));
+        }
         function setupGraphSelector() {
-            const select1 = document.getElementById('graph-select-1');
-            const select2 = document.getElementById('graph-select-2');
-            const select3 = document.getElementById('graph-select-3');
+            const selectors = graphSelectors();
+            const fourth = document.getElementById('graph-select-4');
+            fourth.hidden = fourth.labels[0].hidden = selectors.length < 4;
+            document.getElementById('graph-selection-label').textContent =
+                '表示する分子（最大' + selectors.length + '分子）' + (fourth.hidden ? '' : '・未補正QC');
             // 実際に読み込まれている画像レイヤから作る。
             // (以前はスタブの graphData から作っていたため、登録データや MSI_TIC が選べなかった)
             // 参照画像は定量値ではないので、分子の表示対象には出さない。
@@ -2898,27 +3005,23 @@ function loadAllImages() {
             const graphKeys = allKeys.filter(k => /^MSI_/i.test(k));
             if (!graphKeys.length) graphKeys.push.apply(graphKeys, allKeys);
 
-            [select1, select2, select3].forEach(s => s.innerHTML = '');
-
-            graphKeys.forEach(key => select1.add(new Option(formatDisplayName(key), key)));
-            select2.add(new Option('表示しない', 'none'));
-            graphKeys.forEach(key => select2.add(new Option(formatDisplayName(key), key)));
-            select3.add(new Option('表示しない', 'none'));
-            graphKeys.forEach(key => select3.add(new Option(formatDisplayName(key), key)));
-
             const msiKeys = graphKeys.filter(k => k.startsWith('MSI_'));
-            if (msiKeys.length >= 1) select1.value = msiKeys[0];
-            if (msiKeys.length >= 2) select2.value = msiKeys[1];
-            if (msiKeys.length >= 3) select3.value = msiKeys[2];
-
             const updateGraph = () => {
                 const activeRoi = document.querySelector('.roi-item.active');
                 if (activeRoi) displayGraphForRoi(activeRoi.dataset.roiKey);
             };
 
-            select1.addEventListener('change', updateGraph);
-            select2.addEventListener('change', updateGraph);
-            select3.addEventListener('change', updateGraph);
+            selectors.forEach((select, i) => {
+                select.replaceChildren();
+                if (i) select.add(new Option('表示しない', 'none'));
+                graphKeys.forEach(key => select.add(new Option(formatDisplayName(key), key)));
+                if (msiKeys[i]) select.value = msiKeys[i];
+                select.onchange = updateGraph;
+            });
+            if (!fourth.hidden) {
+                document.getElementById('graph-container').textContent = 'ROIを選択すると、選んだ分子の生信号を確認できます。';
+                document.getElementById('graph-export-status').textContent = '未補正QC用。標識率や濃度の定量には使えません。';
+            }
             const sortSelect = document.getElementById('graph-sort');
             try {
                 const savedSort = sessionStorage.getItem(analysisSortStorageKey);
@@ -3091,12 +3194,13 @@ function loadAllImages() {
             const focused = document.activeElement;
             const focusKey = graphContainer.contains(focused) && focused.closest('[data-roi-key]')?.dataset.roiKey;
             const focusChannel = focusKey && focused.closest('[data-channel]')?.dataset.channel;
-            const channels = [...new Set([1, 2, 3].map(i => document.getElementById('graph-select-' + i).value))].filter(key => key && key !== 'none');
+            const channels = [...new Set(graphSelectors().map(select => select.value))].filter(key => key && key !== 'none');
             graphContainer.replaceChildren();
             analysisDrawCallbacks = [];
             analysisExportSnapshot = null;
             refreshAnalysisExportControl();
-            document.getElementById('graph-export-status').textContent = '表示中の分子・ROIを出力します。';
+            document.getElementById('graph-export-status').textContent = SectionDisplay.isSet3(currentProject)
+                ? '未補正QC用。標識率や濃度の定量には使えません。' : '表示中の分子・ROIを出力します。';
             observeAnalysisSize(graphContainer);
             const definitions = effectiveRoiDefinitions();
             const definitionByKey = Object.fromEntries(definitions.map(roi => [roi.key, roi]));
@@ -3112,6 +3216,7 @@ function loadAllImages() {
             const note = document.createElement('p');
             note.className = 'text-xs p-2 text-gray-600';
             note.textContent = 'Intensity Box Plot — 選択した分子を個別に表示します。分子間ではイオン化効率や単位が異なるため、分布の高さから濃度の大小は比較できません。各グラフの軸は独立しています。統計は元の MSI 座標の ROI 全体（Otsu の非表示画素を含む）。SD は画素間分布で、切片間の誤差ではありません。';
+            if (SectionDisplay.isSet3(currentProject)) note.textContent = SectionDisplay.SET3.warning + ' ' + note.textContent;
             if (definitions.some(roi => roi.kind === 'cortical-layer')) note.textContent += ' Layer 1–6は外側の境界から内側の境界を除いた領域です。';
             graphContainer.appendChild(note);
             const legend = document.createElement('div'); legend.className = 'analysis-legend';
@@ -3235,8 +3340,8 @@ function loadAllImages() {
                 view: '2D', projectId: currentProject?.id || '', projectName: currentProject?.displayName || '',
                 valueMode: valueDisplay.mode, sortOrder: document.getElementById('graph-sort').value,
                 channels: channels.join(', '), visibleRoiCount: roiKeys.length,
-                normalizationProfileId: currentProject?.normalization?.profileId || currentProject?.normalization?.id || '',
-                normalizationProfileRevision: currentProject?.normalization?.revision ?? '',
+                normalizationProfileId: SectionDisplay.isSet3(currentProject) ? '' : currentProject?.normalization?.profileId || currentProject?.normalization?.id || '',
+                normalizationProfileRevision: SectionDisplay.isSet3(currentProject) ? '' : currentProject?.normalization?.revision ?? '',
                 validPixelDefinition: '有効画素数は各行の値モードの有効数。集計画素数は統計量を算出できた画素数。領域が確定して有効な値がない場合は0、境界ROIから領域を確定できない場合は空欄。',
                 note: note.textContent,
                 ...(definitions.some(roi => roi.kind === 'cortical-layer') ? {
@@ -3810,7 +3915,9 @@ function loadAllImages() {
 
         /** ↻ — 向き・位置・倍率をすべて初期値へ戻す。 */
         function resetViewAndRotation() {
-            rotationState.all = 0; rotationState.he = 0; rotationState.msi = 0;
+            const set3 = SectionDisplay.isSet3(currentProject);
+            rotationState.all = set3 ? (SectionDisplay.SET3.defaultRotation[currentProject?.atlas?.sectionNumber] ?? 0) : 0;
+            rotationState.he = 0; rotationState.msi = 0;
             viewTransform.tx = 0; viewTransform.ty = 0; viewTransform.scale = 1;
             applyViewTransform();
             renderCompositeImage();
@@ -4044,7 +4151,7 @@ function loadAllImages() {
             }
         }
         async function requestOtsuCommit(candidate, action) {
-            if (otsuPending || otsuDraft) return false;
+            if (SectionDisplay.isSet3(currentProject) || otsuPending || otsuDraft) return false;
             const previous = { ...otsuState };
             const isChange = candidate.applied !== previous.applied || candidate.strength !== previous.strength || candidate.manualThreshold !== previous.manualThreshold;
             if (!isChange) { refreshOtsuUi(); return true; }
@@ -4125,6 +4232,12 @@ function loadAllImages() {
 
         function setupOtsuUi() {
             const toggle = document.getElementById('otsu-toggle');
+            if (toggle && SectionDisplay.isSet3(currentProject)) {
+                toggle.checked = false;
+                toggle.disabled = true;
+                toggle.closest('label').title = SectionDisplay.SET3.warning;
+                return;
+            }
             const canvas = document.getElementById('otsu-hist');
             const resetBtn = document.getElementById('otsu-reset');
             if (!toggle) return;
@@ -4523,6 +4636,7 @@ function loadAllImages() {
         atlasData.images[m.key] = MSIRaster.bakeToPngDataUrl(values, r.W, r.H, r.stats.bakeLo, r.stats.bakeHi);
       }
 
+      clearStainUI();
       referenceImages.clear();
       if (p.images?.[ATLAS_KEY]) referenceImages.set(ATLAS_KEY, {
         key: ATLAS_KEY, label: 'Atlas', filename: p.images[ATLAS_KEY].filename,
@@ -4540,7 +4654,7 @@ function loadAllImages() {
         }
       }
 
-      if (p.otsu) {
+      if (p.otsu && !SectionDisplay.isSet3(p)) {
         savedOtsuRequested = !!p.otsu.applied;
         otsuState.applied = false;
         otsuState.strength = Number(p.otsu.strength) || 0;
@@ -4562,7 +4676,7 @@ function loadAllImages() {
       if (p.atlas) {
         const metadata = {
           'meta-specimen': p.atlas.specimenId || 'Unknown',
-          'meta-organism': p.atlas.species === 'mouse' ? 'Mouse' : p.atlas.species || 'Unknown',
+          'meta-organism': SectionDisplay.isSet3(p) ? 'Marmoset' : p.atlas.species === 'mouse' ? 'Mouse' : p.atlas.species || 'Unknown',
           'meta-strain': p.atlas.strain || 'Unknown',
           'meta-age': p.atlas.age || 'Unknown',
           'meta-sex': p.atlas.sex || 'Unknown',
@@ -4571,6 +4685,8 @@ function loadAllImages() {
           const element = document.getElementById(id);
           if (element) element.textContent = String(value);
         }
+        document.getElementById('rot-reset').title = SectionDisplay.isSet3(p)
+          ? 'この切片の登録時の向きに戻し、移動と拡大をリセット' : '回転・移動・拡大をすべて戻す';
         if (p.atlas.species === 'mouse') {
           const atlasLabel = document.querySelector('label[for="notes-atlas-url"]');
           const geneLabel = document.querySelector('label[for="notes-gene-atlas-url"]');
@@ -4644,9 +4760,13 @@ function loadAllImages() {
       sectionNavigation.refresh();
     }
     function setupStack3DReturn(params, projectId) {
-      if (params.get('from') !== 'stack3d' || params.get('newtab') === '1') return;
+      const fromStack = params.get('from') === 'stack3d' && params.get('newtab') !== '1';
+      const set3 = SectionDisplay.isSet3(currentProject);
+      if (!fromStack && !set3) return;
       const link = document.getElementById('back-stack3d');
-      link.href = '../stack3d/index.html?project=' + encodeURIComponent(projectId);
+      if (!fromStack) link.textContent = '3Dモデルで開く';
+      link.href = '../stack3d/index.html?project=' + encodeURIComponent(projectId) +
+          (set3 ? '&series=' + encodeURIComponent(SectionDisplay.SET3.seriesId) : '');
       link.classList.remove('hidden');
       link.addEventListener('click', async event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

@@ -161,14 +161,14 @@
 
                     <!-- ④ 免疫染色 -->
                     <div>
-                        <label class="block text-sm font-medium text-gray-800 mb-1">④ 免疫染色画像 <span class="text-gray-400 font-normal">(任意)</span></label>
+                        <label class="block text-sm font-medium text-gray-800 mb-1">④ 染色参照画像（免疫染色など） <span class="text-gray-400 font-normal">(任意)</span></label>
                         <p class="text-xs text-gray-500 mb-2">
                             同じ切片の PNG / JPEG / TIFF を複数選択できます。染色名をそろえると切片一覧で比較できます。
                             <span class="text-gray-400">Atlas と同じく MSI や HE には重ねず、ビューアの左半分で切り替えて表示します。</span>
                         </p>
                         <div id="immuno-drop" class="drop-zone rounded-md p-4 text-center">
                             <input type="file" id="immuno-input" multiple accept=".tif,.tiff,.png,.jpg,.jpeg" class="hidden">
-                            <button type="button" class="btn" onclick="document.getElementById('immuno-input').click()">免染画像を追加</button>
+                            <button type="button" class="btn" onclick="document.getElementById('immuno-input').click()">染色画像を追加</button>
                             <span class="text-xs text-gray-500 ml-2">またはここにドラッグ &amp; ドロップ</span>
                             <div id="immuno-summary" class="mt-3 text-left text-xs" aria-live="polite"></div>
                         </div>
@@ -207,6 +207,7 @@
                         <button id="bulk-delete" class="btn btn-danger" disabled>選択を削除</button>
                     </div>
                 </div>
+                <p id="set3-qc" role="status" hidden class="text-sm text-amber-900 bg-amber-100 px-2 py-1 mb-2 rounded"></p>
                 <p id="offline-mode-label" class="hidden text-xs text-blue-800 mb-2">オフライン版：変更はこのブラウザに保存されます。別のPCへ持ち出す前に、更新後の一式を保存してください。</p>
                 <p class="text-xs text-gray-500 mb-3">アプリ付き出力には保存済みの全データ・ROI・画像・空フォルダを含みます。未保存の編集は先に保存してください。元のimzML／ibdは含まれません。Windows x64向け。アプリ込みの非圧縮合計は3 GiBまで、個別の画像・強度ファイルは256 MiBまでです。</p>
                 <div id="offline-panel" class="hidden mb-4 rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
@@ -282,7 +283,7 @@
         </div>
     </dialog>
 
-    <script src="lib/version.js?v=2.63.0"></script>
+    <script src="lib/version.js?v=2.66.4"></script>
     <script src="lib/offline-config.js"></script>
     <script src="lib/storage.js?v=2.57.0"></script>
     <script src="lib/offline-workspace.js?v=2.56.0"></script>
@@ -295,7 +296,7 @@
     <script src="lib/normalization-scope.js"></script>
     <script src="lib/normalization.js"></script>
     <script src="lib/display-range.js"></script>
-    <script src="lib/normalization-ui.js"></script>
+    <script src="lib/normalization-ui.js?v=2.66.4"></script>
     <script src="lib/ingest.js"></script>
     <script src="lib/imzml.js"></script>
     <script src="lib/zipio.js?v=2.57.0"></script>
@@ -305,10 +306,11 @@
     <script src="lib/project-sync.js?v=2.57.0"></script>
     <script src="lib/immuno-batch.js?v=2.56.0"></script>
     <script src="lib/section-navigation.js?v=2.51.0"></script>
-    <script src="lib/section-display.js"></script>
+    <script src="lib/section-display.js?v=2.66.4"></script>
+    <script src="lib/stain-levels.js?v=2.66.4"></script>
     <script src="lib/section-edge-mask.js"></script>
     <script src="lib/stack3d-high-value-mask.js?v=2.44.0"></script>
-    <script src="lib/stack3d.js?v=2.51.0"></script>
+    <script src="lib/stack3d.js?v=2.66.4"></script>
     <script src="lib/immuno-quant.js?v=2.60.0"></script>
     <script src="lib/immuno-native.js?v=2.63.0"></script>
     <script src="lib/immuno-stack.js?v=2.63.0"></script>
@@ -323,8 +325,8 @@
     <script src="stack3d/immuno-comparison.js?v=2.60.0"></script>
     <script src="stack3d/immuno-local.js?v=2.63.0"></script>
     <script src="stack3d/immuno-dialog.js?v=2.63.0"></script>
-    <script src="lib/section-gallery-data.js?v=2.56.0"></script>
-    <script src="lib/section-gallery.js?v=2.37.1"></script>
+    <script src="lib/section-gallery-data.js?v=2.66.4"></script>
+    <script src="lib/section-gallery.js?v=2.66.4"></script>
     <script>
     (function () {
         'use strict';
@@ -931,7 +933,7 @@
                     } finally { URL.revokeObjectURL(url); }
                 }
             } catch (e) {
-                throw new Error('免疫染色画像を読めませんでした (' + file.name + '): ' + e.message);
+                throw new Error('染色画像を読めませんでした (' + file.name + '): ' + e.message);
             }
             const blobId = await ProjectStorage.putBlob({ blob: file, mime, filename: file.name });
             return { blobId, mime, filename: file.name };
@@ -939,7 +941,7 @@
 
         async function addImmunoImages(project, stains, report) {
             for (const [i, { file, label }] of stains.entries()) {
-                report('免疫染色画像を読み込み中… ' + (i + 1) + ' / ' + stains.length + ' 枚');
+                report('染色画像を読み込み中… ' + (i + 1) + ' / ' + stains.length + ' 枚');
                 ImmunoImages.append(project, { ...await storeImmunoImage(file), label });
             }
         }
@@ -1161,7 +1163,8 @@
             const series = new Map();
             for (const project of cache.projects) {
                 const a = project.atlas, info = SectionNavigation.seriesOf(project);
-                series.set(info.id, info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal' : a
+                series.set(info.id, SectionDisplay.isSet3(info) ? SectionDisplay.SET3.name :
+                    info.id === 'legacy_marmoset_sagittal' ? 'Marmoset / Sagittal' : a
                     ? (a.species === 'mouse' ? 'Mouse' : a.species || 'Atlas') + ' / ' + (a.seriesName || a.seriesId)
                     : 'Marmoset / Coronal');
             }
@@ -1170,6 +1173,13 @@
             for (const [id, label] of series) select.add(new Option(label, id));
             select.value = currentSeriesId;
             rememberSeries();
+            const set3 = SectionDisplay.isSet3(currentSeriesId);
+            const qc = document.getElementById('set3-qc');
+            qc.hidden = !set3;
+            qc.textContent = set3 ? SectionDisplay.SET3.warning : '';
+            document.getElementById('open-stack3d').href = 'stack3d/index.html' +
+                (currentSeriesId ? '?series=' + encodeURIComponent(currentSeriesId) : '');
+            refreshNormalizationControl();
             const open = document.getElementById('open-immuno3d');
             const items = masterImmunoCandidates();
             open.hidden = !items.length;
@@ -1756,7 +1766,8 @@
             const um = p.grid && p.grid.umPerPxX ? ` / ${p.grid.umPerPxX} µm` : '';
             const he = p.images && p.images.HE_Stain ? 'あり' : 'なし';
             const hasAtlas = !!(p.images && p.images[ATLAS_KEY]);
-            const immunoCount = ImmunoImages.entries(p).length;
+            const refStains = ImmunoImages.entries(p);
+            const immunoCount = refStains.length;
             const alignmentLabel = p.atlas?.species === 'mouse' ? 'HE位置合わせ: ' : '';
             const aligned = alignmentLabel && he === 'なし'
                 ? '<span class="text-gray-400">HE位置合わせ: 対象画像なし</span>'
@@ -1775,9 +1786,11 @@
                 : norm && norm.schemaVersion === 3
                 ? (norm.mode === 'simple' ? '簡単設定' : '詳細設定') + ' / ' + (norm.targets || []).length + '分子' + (norm.batchId ? ' / ' + norm.batchId : '')
                 : norm ? norm.id + ' rev.' + norm.revision + ' / ' + norm.batchId : '';
-            const profileNote = (norm ? ((skippedNormalization ? '未補正: 内部標準なし（補正をスキップ）' : '補正: ' + profileLabel) +
+            const set3 = SectionDisplay.isSet3(p);
+            const profileNote = (set3 ? SectionDisplay.SET3.name + ' / ' + SectionDisplay.SET3.qc :
+                (norm ? ((skippedNormalization ? '未補正: 内部標準なし（補正をスキップ）' : '補正: ' + profileLabel) +
                 (norm.invalidated ? ' — 再設定が必要' : skippedNormalization ? ' — 生値表示' : pixelRatioNormalization ? ' — 相対信号比（濃度換算なし）' : norm.quality === 'validated' ? ' — 検証設定' : norm.schemaVersion === 3 ? ' — 相対補正' : ' — 暫定') +
-                (cloudOn() && (!cloudNorm || norm.id !== cloudNorm.id || norm.revision !== cloudNorm.revision) ? ' / この設定はクラウド未同期' : '')) : '補正: 未設定') + scopeNote +
+                (cloudOn() && (!cloudNorm || norm.id !== cloudNorm.id || norm.revision !== cloudNorm.revision) ? ' / この設定はクラウド未同期' : '')) : '補正: 未設定') + scopeNote) +
                 (pendingFolderChanges[p.id] ? ' / フォルダー同期未完了' : '');
             row.innerHTML =
                 '<input type="checkbox" class="sel h-4 w-4 rounded border-gray-300" value="' + esc(p.id) + '">' +
@@ -1787,10 +1800,10 @@
                     '分子: ' + esc(mols) + ' &nbsp;·&nbsp; グリッド: ' + esc(grid + um) +
                     ' &nbsp;·&nbsp; HE: ' + he +
                     (hasAtlas ? ' &nbsp;·&nbsp; Atlas: あり' : '') +
-                    (immunoCount ? ' &nbsp;·&nbsp; 免染: ' + immunoCount + ' 枚' : '') +
-                    ' &nbsp;·&nbsp; ' + aligned +
+                    (immunoCount ? ' &nbsp;·&nbsp; 染色参照: ' + immunoCount + ' 枚（' + esc(refStains.map(r=>r.label).join('、')) + '）' : '') +
+                    (he === 'あり' ? ' &nbsp;·&nbsp; ' + aligned : '') +
                   '</div>' +
-                  '<div class="text-xs ' + (skippedNormalization ? 'text-amber-700 font-semibold' : 'text-gray-500') + ' mt-0.5">' + esc(profileNote) + '</div>' +
+                  '<div class="text-xs ' + (set3 || skippedNormalization ? 'text-amber-700 font-semibold' : 'text-gray-500') + ' mt-0.5">' + esc(profileNote) + '</div>' +
                   '<div class="text-xs text-gray-400 mt-0.5">更新 ' + esc((p.updatedAt || '').slice(0, 19).replace('T', ' ')) + '</div>' +
                 '</div>' +
                 '<div class="flex items-center gap-1 shrink-0">' +
@@ -1961,7 +1974,7 @@
                 if (busy) return;
                 const before = new Set(ProjectStorage.collectBlobIds(project));
                 const draft = structuredClone(project);
-                setBusy(true, '免疫染色画像を保存中…');
+                setBusy(true, '染色画像を保存中…');
                 try {
                     await change(draft);
                     await commitProjectEdit(draft, before);
@@ -2077,8 +2090,8 @@
                     '<div class="text-xs text-gray-500 mb-1">画像</div>' +
                     '<div id="contents-images">' + imgRows + '</div>' +
                     '<div class="flex justify-between items-center gap-2 mt-4 mb-2">' +
-                    '<span class="text-sm font-medium">免疫染色画像（' + stains.length + ' 枚）</span>' +
-                    '<button class="btn" id="contents-add-immuno">＋ 免染画像を追加</button></div>' +
+                    '<span class="text-sm font-medium">染色参照画像（' + stains.length + ' 枚）</span>' +
+                    '<button class="btn" id="contents-add-immuno">＋ 染色画像を追加</button></div>' +
                     '<div id="contents-immuno">' + stainRows + '</div>' +
                     '<p class="text-xs text-gray-500">複数選択できます。切片一覧で比較するには、染色名をそろえてください。</p>' +
                     '<div class="text-xs text-gray-500 mt-4 mb-1">測定範囲</div>' +
@@ -2503,8 +2516,15 @@
         let excelBatchCancelRequested = false;
         let normalizationBusy = false;
 
+        function refreshNormalizationControl() {
+            const button = document.getElementById('normalization-settings');
+            const set3 = SectionDisplay.isSet3(currentSeriesId);
+            button.disabled = set3 || excelBatchBusy || normalizationBusy || button.dataset.excelBatchWasDisabled !== undefined;
+            button.title = set3 ? SectionDisplay.SET3.warning : '';
+        }
+
         document.getElementById('normalization-settings').addEventListener('click', async () => {
-            if (excelBatchBusy || normalizationBusy) return;
+            if (excelBatchBusy || normalizationBusy || SectionDisplay.isSet3(currentSeriesId)) return;
             if (!window.Normalization || !window.NormalizationUI) {
                 showError('補正モジュールを読み込めません。ページを再読み込みしてください。');
                 return;
@@ -2586,7 +2606,10 @@
             for (const item of document.querySelectorAll('[draggable]')) {
                 item.draggable = !disabled;
             }
-            if (!disabled) refreshBulkButtons();
+            if (!disabled) {
+                refreshBulkButtons();
+                refreshNormalizationControl();
+            }
         }
 
         function setExcelBatchUi(message, fraction, options) {
