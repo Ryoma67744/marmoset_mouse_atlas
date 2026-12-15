@@ -1801,7 +1801,7 @@
                     ' &nbsp;·&nbsp; HE: ' + he +
                     (hasAtlas ? ' &nbsp;·&nbsp; Atlas: あり' : '') +
                     (immunoCount ? ' &nbsp;·&nbsp; 染色参照: ' + immunoCount + ' 枚（' + esc(refStains.map(r=>r.label).join('、')) + '）' : '') +
-                    (he === 'あり' ? ' &nbsp;·&nbsp; ' + aligned : '') +
+                    (!set3 || he === 'あり' ? ' &nbsp;·&nbsp; ' + aligned : '') +
                   '</div>' +
                   '<div class="text-xs ' + (set3 || skippedNormalization ? 'text-amber-700 font-semibold' : 'text-gray-500') + ' mt-0.5">' + esc(profileNote) + '</div>' +
                   '<div class="text-xs text-gray-400 mt-0.5">更新 ' + esc((p.updatedAt || '').slice(0, 19).replace('T', ' ')) + '</div>' +

@@ -283,40 +283,39 @@
         #temporary-frame { flex:1; min-height:160px; overflow:auto; display:flex; background:#000; border-radius:6px; }
         #temporary-frame img { flex:none; display:block; margin:auto; height:auto; max-width:none; }
         #temporary-frame.fit img { max-height:100%; max-width:100%; object-fit:contain; }
-/* Same grid and control order for all species. Give the two images enough
-           room when the desktop is smaller than the original fixed-size layout. */
-        #viewer-layout { overflow:auto; }
-        #viewer-grid { min-height:585px; }
-        #viewer-grid > div:first-child { overflow:auto; }
-        #viewer-layout aside > div:has(#roi-list) > div:first-child { flex-wrap:wrap; }
-        #viewer-layout aside > div:has(#roi-list) h2 { flex-shrink:0; }
-        #viewer-layout aside > div:has(#roi-list) > div:first-child > div { flex-wrap:wrap; }
-        #viewer-layout aside { overflow-y:auto; }
-        #viewer-split { min-height:190px; }
-        #thumbnail-container.multi-stain { padding-bottom:3px; }
-        #thumbnail-container.multi-stain > [data-slot-number] { flex-shrink:0; min-width:105px; }
-        #value-display-status { overflow:auto; overflow-wrap:anywhere; }
+        /* Keep the shared grid. Only the four-channel Set3 view needs the extra minimum heights. */
+        body.set3-view #viewer-layout { overflow:auto; }
+        body.set3-view #viewer-grid { min-height:585px; }
+        body.set3-view #viewer-grid > div:first-child { overflow:auto; }
+        body.set3-view #viewer-layout aside > div:has(#roi-list) > div:first-child { flex-wrap:wrap; }
+        body.set3-view #viewer-layout aside > div:has(#roi-list) h2 { flex-shrink:0; }
+        body.set3-view #viewer-layout aside > div:has(#roi-list) > div:first-child > div { flex-wrap:wrap; }
+        body.set3-view #viewer-layout aside { overflow-y:auto; }
+        body.set3-view #viewer-split { min-height:190px; }
+        body.set3-view #thumbnail-container.multi-stain { padding-bottom:3px; }
+        body.set3-view #thumbnail-container.multi-stain > [data-slot-number] { flex-shrink:0; min-width:105px; }
+        body.set3-view #value-display-status { overflow:auto; overflow-wrap:anywhere; }
         @media(max-width:1699px) {
-          #viewer-layout > aside { min-width:clamp(184px,16vw,268px)!important; width:clamp(184px,16vw,268px)!important; min-height:585px; }
-          #viewer-grid { grid-template-columns:minmax(548px,1fr) clamp(290px,27vw,510px)!important; min-width:844px; }
-          #analysis-graph-content [aria-labelledby="graph-selection-label"] { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 6px; }
-          #analysis-graph-content select { min-width:0; max-width:100%; }
-          #viewer-grid #notes-panel { height:clamp(128px,19vh,192px); }
-          .thumb-rot-box { max-height:clamp(68px,10vh,136px); }
-          #viewer-grid #normalization-skipped-notice { font-size:12px; line-height:1.35; padding:4px 6px; }
-          #viewer-grid #value-display-status { max-height:52px; font-size:11px; line-height:1.35; }
+        body.set3-view #viewer-layout > aside { min-width:clamp(184px,16vw,268px)!important; width:clamp(184px,16vw,268px)!important; min-height:585px; }
+        body.set3-view #viewer-grid { grid-template-columns:minmax(548px,1fr) clamp(290px,27vw,510px)!important; min-width:844px; }
+        body.set3-view #analysis-graph-content [aria-labelledby="graph-selection-label"] { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 6px; }
+        body.set3-view #analysis-graph-content select { min-width:0; max-width:100%; }
+        body.set3-view #viewer-grid #notes-panel { height:clamp(128px,19vh,192px); }
+        body.set3-view .thumb-rot-box { max-height:clamp(68px,10vh,136px); }
+        body.set3-view #viewer-grid #normalization-skipped-notice { font-size:12px; line-height:1.35; padding:4px 6px; }
+        body.set3-view #viewer-grid #value-display-status { max-height:52px; font-size:11px; line-height:1.35; }
         }
         @media(max-width:1100px) {
-          #viewer-layout > aside { min-width:155px!important; width:155px!important; }
-          #viewer-grid { grid-template-columns:minmax(415px,1fr) minmax(208px,25vw)!important; min-width:630px; min-height:697px; }
-          #viewer-split { min-height:210px; }
-          #viewer-grid #normalization-skipped-notice { font-size:11px; }
-          #viewer-grid #value-display-status { max-height:47px; }
-          #viewer-grid #notes-panel { height:156px; }
-          #viewer-grid #analysis-graph-content { overflow:auto; }
-          #viewer-grid #analysis-graph-content [aria-labelledby="graph-selection-label"] { display:flex; flex-wrap:wrap; gap:3px; }
+        body.set3-view #viewer-layout > aside { min-width:155px!important; width:155px!important; }
+        body.set3-view #viewer-grid { grid-template-columns:minmax(415px,1fr) minmax(208px,25vw)!important; min-width:630px; min-height:697px; }
+        body.set3-view #viewer-split { min-height:210px; }
+        body.set3-view #viewer-grid #normalization-skipped-notice { font-size:11px; }
+        body.set3-view #viewer-grid #value-display-status { max-height:47px; }
+        body.set3-view #viewer-grid #notes-panel { height:156px; }
+        body.set3-view #viewer-grid #analysis-graph-content { overflow:auto; }
+        body.set3-view #viewer-grid #analysis-graph-content [aria-labelledby="graph-selection-label"] { display:flex; flex-wrap:wrap; gap:3px; }
         }
-
+        
     </style>
 </head>
 <body class="text-gray-800">
@@ -2570,7 +2569,9 @@ function loadAllImages() {
             // 参照画像 (Atlas → 免疫染色) が一番左。以降はこれまでどおり HE → IF → MSI。
             const rawSlots = [...heKeys, ...ifKeys, ...msiKeys];
             const slots = [...referenceImages.keys(), ...rawSlots.filter(key => key && atlasData.images[key])];
-            container.classList.toggle('multi-stain', referenceImages.size > 1 || slots.length > 6);
+            container.classList.toggle('multi-stain', SectionDisplay.isSet3(currentProject)
+                ? referenceImages.size > 1 || slots.length > 6
+                : [...referenceImages.keys()].filter(ImmunoImages.isKey).length > 1);
 
             if (slots.length === 0) {
                 container.innerHTML = '<p class="text-gray-500 text-xs">No images found.</p>';
@@ -4598,6 +4599,7 @@ function loadAllImages() {
       const p = await ensureViewerProject(projectId);
       if (!p) throw new Error('登録データが見つかりません (id=' + projectId + ')');
       currentProject = p;
+      document.body.classList.toggle("set3-view", SectionDisplay.isSet3(p));
       viewerStoredUpdatedAt = p.updatedAt;
       viewerStoredProject = structuredClone(p);
       viewerSaveConflict = false;
