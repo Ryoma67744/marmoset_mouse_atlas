@@ -11,7 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../lib/version.js?v=2.66.4"></script>
+    <script src="../lib/version.js?v=2.66.5"></script>
     <script src="../lib/offline-config.js"></script>
     <script src="../lib/storage.js?v=2.57.0"></script>
     <script src="../lib/immuno-quant.js?v=2.60.0"></script>
@@ -47,12 +47,12 @@
     <script src="../lib/msi-st-pairs.js"></script>
     <script src="./section-navigation.js?v=2.51.0"></script>
     <link rel="stylesheet" href="./section-navigation.css">
-    <script src="../lib/section-display.js?v=2.66.4"></script>
-    <script src="../lib/stain-levels.js?v=2.66.4"></script>
+    <script src="../lib/section-display.js?v=2.66.5"></script>
+    <script src="../lib/stain-levels.js?v=2.66.5"></script>
     <script src="../lib/section-edge-mask.js"></script>
-    <script src="../lib/stack3d.js?v=2.66.4"></script>
-    <script src="../lib/section-gallery-data.js?v=2.66.4"></script>
-    <script src="../lib/section-gallery.js?v=2.66.4"></script>
+    <script src="../lib/stack3d.js?v=2.66.5"></script>
+    <script src="../lib/section-gallery-data.js?v=2.66.5"></script>
+    <script src="../lib/section-gallery.js?v=2.66.5"></script>
     <link rel="stylesheet" href="../lib/section-gallery.css?v=2.37.1">
     <style>
         html, body { margin: 0; padding: 0; overflow: hidden; height: 100vh; }
@@ -384,7 +384,7 @@
                 <span id="stain-tools" hidden>
                     <span style="display:inline-flex;align-items:center;gap:9px;padding:4px 9px;background:#eff7f5;border:1px solid #b8d6cb;border-radius:5px;color:#155a52;font-size:12px">
                       <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="参照染色のみ。全切片共通でAChEは1.40倍、ニッスルは1.25倍。外すと元表示に戻ります。"><input type="checkbox" id="stain-mode" checked>染色の明るさ</label>
-                      <a id="stain-save" download style="text-decoration:underline">染色PNG</a>
+                      <a id="stain-save" download style="text-decoration:underline">染色PNG（回転前）</a>
                     </span>
                 </span>
                 <button id="save-png" class="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-700" title="表示中の画像をスケールバー付きの PNG で保存する (ズームは反映せず全体を書き出します)">
@@ -2435,9 +2435,9 @@ function loadAllImages() {
             const {image,source,ref,level}=shownStain;
             image.src=on?shownStain.adjusted:source;
             document.getElementById('ref-caption').textContent=ref.label+(on?'　'+level.label:'　元表示');
-            stainSave.href=image.src;
+            stainSave.href=on?shownStain.download:shownStain.original;
             stainSave.download=on?level.name:level.name.replace(/_linear_\d+\.png$/,'_original.png');
-            stainSave.title=(on?'表示調整済み':'元表示')+'の染色画像を原寸PNGで保存';
+            stainSave.title=(on?'表示調整済み':'元表示')+'の染色画像を回転前の向き・原寸PNGで保存';
             stainTools.hidden=false;
         }
         stainBox.addEventListener('change',()=>{StainLevels.remember(stainBox.checked);setStainUI()});
@@ -2450,16 +2450,20 @@ function loadAllImages() {
             ref.pending = Stack3D.loadReferenceImage(section, ref.key).then(async image => {
                 if (!image) throw new Error('画像データが見つかりません。');
                 const level=await StainLevels.present(section.project,ref.key,image);
+                const shown=SectionDisplay.showReference(section.project,ref.key,image);
+                const width=shown.naturalWidth||shown.width,height=shown.naturalHeight||shown.height;
+                const lit=level && SectionDisplay.showReference(section.project,ref.key,level.canvas);
+                const shownURL=shown===image?image.src:shown.toDataURL('image/png');
                 if (!ref.preview) {
-                    const scale = Math.min(1,320/Math.max(image.naturalWidth,image.naturalHeight));
+                    const scale = Math.min(1,320/Math.max(width,height));
                     const canvas=document.createElement('canvas');
-                    canvas.width=Math.max(1, Math.round(image.naturalWidth*scale));
-                    canvas.height=Math.max(1, Math.round(image.naturalHeight*scale));
+                    canvas.width=Math.max(1, Math.round(width*scale));
+                    canvas.height=Math.max(1, Math.round(height*scale));
                     const ctx=canvas.getContext('2d');
-                    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+                    ctx.drawImage(shown,0,0,canvas.width,canvas.height);
                     ref.preview=canvas.toDataURL();
                     if(level){
-                        ctx.drawImage(level.canvas,0,0,canvas.width,canvas.height);
+                        ctx.drawImage(lit,0,0,canvas.width,canvas.height);
                         ref.litPreview=canvas.toDataURL();
                     }
                     if(ref.thumb){
@@ -2467,7 +2471,7 @@ function loadAllImages() {
                         ref.thumb.src=(stainBox.checked && ref.litPreview)||ref.preview;
                     }
                 }
-                return {src:image.src,level};
+                return {src:shownURL,level:level?{...level,canvas:lit,download:level.canvas.toDataURL('image/png')}:null,original:image.src};
             }).finally(() => {
                 Stack3D.releaseSection(section);
                 ref.pending = null;
@@ -2509,10 +2513,10 @@ function loadAllImages() {
             img.removeAttribute('src');
             cap.textContent = ref.label + '（読み込み中…）';
             try {
-                const {src,level} = await loadReference(ref);
+                const {src,level,original} = await loadReference(ref);
                 if (request !== refRequest) return false;
                 if (level) {
-                    shownStain={image:img,source:src,ref,level:{label:level.label,name:level.name},adjusted:level.canvas.toDataURL('image/png')};
+                    shownStain={image:img,source:src,download:level.download,original,ref,level:{label:level.label,name:level.name},adjusted:level.canvas.toDataURL('image/png')};
                     setStainUI();
                 } else {
                     img.src=src;
@@ -3682,9 +3686,7 @@ function loadAllImages() {
             serializeViewerLayerDisplay();
             if (!navigationLayerOverride) currentProject.visibleLayers = checkedLayerKeys();
             currentProject.viewerTransform = Object.assign({}, viewTransform);
-            currentProject.rotation = {
-                all: rotationState.all, he: rotationState.he, msi: rotationState.msi,
-            };
+            currentProject.rotation = SectionDisplay.savedRotation(currentProject, rotationState);
             currentProject.otsu = committedOtsuSettings();
             currentProject.roi = atlasData.roi || currentProject.roi;
             currentProject.world_coords = atlasData.world_coords || currentProject.world_coords;
@@ -3894,9 +3896,7 @@ function loadAllImages() {
 
         function persistRotation() {
             if (!currentProject) return;
-            currentProject.rotation = {
-                all: rotationState.all, he: rotationState.he, msi: rotationState.msi,
-            };
+            currentProject.rotation = SectionDisplay.savedRotation(currentProject, rotationState);
             queueSaveProject();
         }
 
@@ -4668,10 +4668,11 @@ function loadAllImages() {
         viewTransform.ty = Number(p.viewerTransform.ty) || 0;
         viewTransform.scale = Number(p.viewerTransform.scale) || 1;
       }
-      if (p.rotation) {
-        rotationState.all = Number(p.rotation.all) || 0;
-        rotationState.he  = Number(p.rotation.he)  || 0;
-        rotationState.msi = Number(p.rotation.msi) || 0;
+      if (p.rotation || SectionDisplay.isSet3(p)) {
+        const rotation = SectionDisplay.displayRotation(p);
+        rotationState.all = Number(rotation.all) || 0;
+        rotationState.he  = Number(rotation.he)  || 0;
+        rotationState.msi = Number(rotation.msi) || 0;
       }
       const title = document.getElementById('atlas-title');
       if (title) title.textContent = p.displayName;
@@ -4688,7 +4689,7 @@ function loadAllImages() {
           if (element) element.textContent = String(value);
         }
         document.getElementById('rot-reset').title = SectionDisplay.isSet3(p)
-          ? 'この切片の登録時の向きに戻し、移動と拡大をリセット' : '回転・移動・拡大をすべて戻す';
+          ? 'この切片の標準の向きに戻し、移動と拡大をリセット' : '回転・移動・拡大をすべて戻す';
         if (p.atlas.species === 'mouse') {
           const atlasLabel = document.querySelector('label[for="notes-atlas-url"]');
           const geneLabel = document.querySelector('label[for="notes-gene-atlas-url"]');
